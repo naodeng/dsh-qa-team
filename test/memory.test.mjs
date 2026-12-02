@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import fs, { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { applyOps, cleanDay, createMemory, expired, looksSecret, memoryText, normalizeOps, parseJsonReply, reflectionPrompt, dreamBotPrompt, dreamTeamPrompt, clip, languageOf } from '../lib/memory.mjs';
+import { applyOps, cleanDay, createMemory, expired, isProjectScope, looksSecret, memoryText, normalizeOps, parseJsonReply, reflectionPrompt, dreamBotPrompt, dreamTeamPrompt, clip, languageOf, searchTickets } from '../lib/memory.mjs';
 import { createSettings, normalizeSettings } from '../lib/settings.mjs';
 import { compactPrices, costOf, priceOf } from '../lib/prices.mjs';
 import { rangeOf, report, todayByBot, usageRow, promptTokens } from '../lib/usage.mjs';
 import { createTopics, rotationReason } from '../lib/topics.mjs';
-import { codexCredential, createCodexSync, detectLogins, discoverModels, keyRefFor, profileFor, readCodexAuth, routeFor } from '../lib/models.mjs';
+import { codexAuthFile, codexCredential, createCodexSync, detectLogins, discoverModels, endpointView, keyRefFor, profileFor, readCodexAuth, routeFor, writeCodexTokens } from '../lib/models.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'bots-mem-'));
 
@@ -134,6 +135,105 @@ test('JSON replies are found inside fences and prose', () => {
   assert.deepEqual(parseJsonReply('Sure:\n```json\n{"summary":"ok","notes":[]}\n```'), { summary: 'ok', notes: [] });
   assert.deepEqual(parseJsonReply('{"a":"brace } in string","b":1} trailing'), { a: 'brace } in string', b: 1 });
   assert.equal(parseJsonReply('no json here'), null);
+  assert.equal(parseJsonReply('{broken}'), null);
+  assert.equal(parseJsonReply('{"unfinished": true'), null);
+  assert.equal(parseJsonReply(null), null);
+});
+
+test('memory helpers cover empty scopes, inferred operations, pinned notes, and prompt fallbacks', () => {
+  assert.equal(looksSecret(null), false);
+  assert.equal(isProjectScope(null), false);
+  assert.equal(isProjectScope('pjabcdefgh'), true);
+  assert.deepEqual(normalizeOps(null), []);
+  assert.deepEqual(normalizeOps([{ id: 'n-inferred', text: 'Updated without an op' }]), [{ op: 'update', id: 'n-inferred', text: 'Updated without an op' }]);
+  assert.deepEqual(normalizeOps([{ text: 'Add inferred from the missing id' }]), [{ op: 'add', text: 'Add inferred from the missing id' }]);
+
+  const duplicate = { id: 'n-duplicate', text: 'Same thing', source: 'auto', updated: 1 };
+  let changed = applyOps([duplicate], [{ op: 'add', text: 'same thing', until: '2026-12-01' }], { now: 2 });
+  assert.equal(changed.notes[0].until, '2026-12-01');
+  changed = applyOps([{ ...duplicate, pinned: true }], [{ op: 'add', text: 'same thing', until: '2026-12-02' }], { now: 3 });
+  assert.equal(changed.notes[0].until, '2026-12-01', 'machine edits leave a pinned duplicate unchanged');
+
+  const notes = [
+    { id: 'n-one', text: 'One', source: 'user', updated: 2 },
+    { id: 'n-two', text: 'Two', source: 'user', updated: 1 },
+  ];
+  const updates = applyOps(notes, [
+    { op: 'update', id: 'missing', text: 'No note' },
+    { op: 'update', id: 'n-one', text: 'One updated', kind: 'lesson' },
+    { op: 'merge', ids: ['missing'], text: 'No notes to merge' },
+    { op: 'merge', ids: ['n-one', 'n-two'], text: 'Combined', kind: 'procedure', until: '2026-12-31' },
+  ], { source: 'dream', now: 4 });
+  assert.deepEqual(updates.notes.map(({ id, text, kind, until, source }) => ({ id, text, kind, until, source })), [
+    { id: 'n-one', text: 'Combined', kind: 'procedure', until: '2026-12-31', source: 'dream' },
+  ]);
+  assert.equal(updates.updated, 2);
+  assert.equal(updates.removed, 1);
+  const allPinned = applyOps([{ id: 'n-pinned', text: 'Pinned', pinned: true }], [], { cap: 0 });
+  assert.equal(allPinned.notes.length, 1, 'the cap never removes a pinned note');
+  const userOnly = applyOps([
+    { id: 'n-newer', text: 'Newer', source: 'user', updated: 2 },
+    { id: 'n-older', text: 'Older', source: 'user', updated: 1 },
+  ], [], { cap: 1 });
+  assert.deepEqual(userOnly.notes.map((note) => note.id), ['n-newer'], 'when no machine note can be dropped, the oldest unpinned one goes first');
+
+  const project = { key: 'EVT', name: 'Event' };
+  const large = Array.from({ length: 60 }, (_, i) => ({ id: `n-${i}`, text: `team note ${i} ${'x'.repeat(80)}`, updated: i }));
+  const projectLarge = large.slice(0, 45).map((note) => ({ ...note, id: `p-${note.id}` }));
+  const text = memoryText({
+    bot: {},
+    notes: [{ id: 'n-pin', text: 'Pinned until the date.', pinned: true, until: '2026-12-01' }],
+    team: large,
+    journal: [{ at: 0, summary: '', title: 'Title fallback' }],
+    digest: null,
+    today: '2026-11-26',
+    project: { ...project, notes: projectLarge },
+  });
+  assert.match(text, /\[n-pin\] Pinned until the date\. \(until 2026-12-01\)/);
+  assert.match(text, /newest \d+ of 60/);
+  assert.match(text, /newest \d+ of 45/);
+  assert.match(text, /Title fallback/);
+  assert.equal(memoryText({ bot: {}, notes: [], team: [], journal: [], project }).match(/nothing yet/g).length, 2);
+  assert.equal(clip(null), '');
+  assert.equal(languageOf(null), '');
+  assert.equal(languageOf([null]), '');
+
+  const sparseReflection = reflectionPrompt({ bot: { name: 'Ada', handle: 'ada' }, notes: [], team: [], transcript: '', trigger: 'empty', project });
+  assert.match(sparseReflection.user, /# Notes of project EVT \(Event\)\n\(none\)/);
+  const pinnedReflection = reflectionPrompt({ bot: { name: 'Ada', handle: 'ada' }, notes: [{ id: 'n-pin', text: 'Pinned', pinned: true, until: '2026-12-01' }], team: [], transcript: '', trigger: 'review' });
+  assert.match(pinnedReflection.user, /\[n-pin\] \(pinned\) Pinned \(until 2026-12-01\)/);
+  assert.match(dreamBotPrompt({ bot: { name: 'Ada', handle: 'ada', bio: 'reviewer' }, notes: [], journal: [] }).system, /— reviewer/);
+  assert.match(dreamBotPrompt({ bot: { name: 'Ada', handle: 'ada' }, notes: [], journal: [] }).user, /\(none\)/);
+  assert.match(dreamBotPrompt({ bot: { name: 'Ada', handle: 'ada' }, notes: [], journal: [{ at: 0, summary: '', title: 'Title fallback' }] }).user, /Title fallback/);
+  const noProjects = dreamTeamPrompt({ bots: [], team: [], journal: [] });
+  assert.match(noProjects.system, /one piece of work only that is over is dropped/);
+  assert.match(noProjects.user, /\(nothing happened\)/);
+  const removedBot = dreamTeamPrompt({ bots: [], team: [], date: '2026-11-26', journal: [{ at: 0, bot: 'gone', summary: '', title: 'Removed bot title' }] });
+  assert.match(removedBot.user, /a removed bot: Removed bot title/);
+  const projectWithoutNotes = dreamTeamPrompt({ bots: [], team: [], journal: [], projects: [project] });
+  assert.match(projectWithoutNotes.user, /## EVT · Event\n\(none\)/);
+});
+
+test('ticket search handles empty input, report hits, missing rows, and limits', () => {
+  assert.deepEqual(searchTickets(null, null), []);
+  assert.deepEqual(searchTickets('  ', [{ id: 't1', title: 'No hit' }]), []);
+  const results = searchTickets('release api', [
+    null,
+    { title: 'Missing id', reports: [{ text: 'release api' }] },
+    { id: 't-empty', updatedAt: 6 },
+    { id: 't-report', title: 'Other', updatedAt: 5, reports: [{ text: `prefix ${'x'.repeat(70)} release api ${'z'.repeat(250)}`, status: 'done' }, { status: 'unknown text' }] },
+    { id: 't-title', title: 'Release API checks', updatedAt: 4, reports: [] },
+    { id: 't-later', title: 'Release API follow-up', updatedAt: 3 },
+  ], { limit: 2 });
+  assert.deepEqual(results.map((result) => [result.ticket.id, result.where]), [['t-report', 'report'], ['t-title', 'title']]);
+  assert.equal(results[0].status, 'done', 'the newest matching report is preferred');
+  assert.match(results[0].snippet, /^…/);
+  assert.match(results[0].snippet, /release api/);
+  assert.ok(results[0].snippet.endsWith('…'));
+  assert.deepEqual(searchTickets('release', [{ id: 't', title: 'Release now' }], { limit: 0 }), [{ ticket: { id: 't', title: 'Release now' }, where: 'title' }]);
+  assert.deepEqual(searchTickets('needle', null), []);
+  assert.deepEqual(searchTickets('needle', [{ id: 'missing-title' }]), []);
+  assert.deepEqual(searchTickets('needle', [null, {}, { id: 'no-title' }]), []);
 });
 
 test('the memory store keeps bot and team notes, a journal, digests and finds them', () => {
@@ -161,6 +261,105 @@ test('the memory store keeps bot and team notes, a journal, digests and finds th
   assert.ok(again.remove('bot-a', pinned.id));
   again.dropBot('bot-a');
   assert.equal(again.notes('bot-a').length, 0);
+});
+
+test('the memory store normalizes damaged scopes, updates note controls, and isolates subscribers', () => {
+  const dir = tmp();
+  writeFileSync(join(dir, 'notes.json'), JSON.stringify({
+    bots: { empty: 'not a list', bot: [null, { text: '   ' }, { text: 'Loaded note', source: 'unknown' }] },
+    team: 'not a list',
+    projects: { pjabcdefgh: 'not a list', invalid: [{ text: 'Ignored project' }] },
+  }));
+  const m = createMemory(dir);
+  assert.equal(m.notes('bot')[0].source, 'user');
+  assert.deepEqual(m.notes('empty'), []);
+  assert.deepEqual(m.notes('team'), []);
+  assert.deepEqual(m.notes('pjabcdefgh'), []);
+  assert.deepEqual(m.projectIds(), []);
+
+  const changes = [];
+  const off = m.onChange(() => changes.push('change'));
+  m.onChange(() => { throw new Error('listener failed'); });
+  const note = m.put('bot', { text: 'Original note', kind: 'fact', until: '2026-12-01', pinned: true });
+  assert.equal(note.pinned, true);
+  assert.equal(m.put('bot', { id: note.id, text: '', kind: 'unknown', until: 'tomorrow', pinned: false }).text, 'Original note');
+  assert.equal(m.notes('bot')[1].until, undefined);
+  assert.equal(m.notes('bot')[1].pinned, undefined);
+  assert.equal(m.put('bot', { id: note.id, text: 'Revised note', kind: 'person', until: '2026-12-02', pinned: true }).kind, 'person');
+  assert.equal(m.notes('bot')[1].until, '2026-12-02');
+  assert.equal(m.notes('bot')[1].pinned, true);
+  const countAfterUpdates = changes.length;
+  assert.equal(m.put('bot', { text: 'Revised note' }).id, note.id, 'a duplicate returns the existing note');
+  assert.equal(changes.length, countAfterUpdates, 'a duplicate does not write again');
+  assert.throws(() => m.put('bot', { id: 'missing', text: 'No note' }), /no such note/);
+  assert.throws(() => m.put('bot', { text: '   ' }), /write the note first/);
+  assert.equal(m.remove('bot', 'missing'), false);
+  assert.equal(m.prune('2026-11-26'), 0);
+  assert.deepEqual(m.edit('bot', []), { added: 0, updated: 0, removed: 0, touched: [] });
+  m.edit('bot', [{ op: 'add', text: 'Added by edit' }]);
+  assert.equal(m.remove('bot', m.notes('bot').find((n) => n.text === 'Added by edit').id), true);
+  assert.equal(off(), true);
+  assert.equal(off(), false);
+  m.dropBot('missing');
+  m.dropProject('missing');
+
+  m.addDigest({ date: '2026-11-26', text: ' first ' });
+  m.addDigest({ date: '2026-11-26', text: null });
+  assert.deepEqual(m.digests().map((digest) => [digest.date, digest.text]), [['2026-11-26', '']]);
+  m.setDreamState({ bot: 'dreamed' });
+  assert.deepEqual(m.dreamState(), { bot: 'dreamed' });
+  writeFileSync(join(dir, 'digests.json'), JSON.stringify({ not: 'an array' }));
+  assert.deepEqual(m.digests(), []);
+});
+
+test('the memory store enforces project limits and searches null fields and missing scopes', () => {
+  const projectMemory = createMemory(tmp());
+  for (let i = 0; i < 61; i += 1) projectMemory.put('pjabcdefgh', { text: `Project note ${i}` });
+  assert.equal(projectMemory.notes('pjabcdefgh').length, 60);
+
+  const dir = tmp();
+  writeFileSync(join(dir, 'digests.json'), JSON.stringify([{ date: '2026-11-26', text: null }]));
+  const m = createMemory(dir);
+  assert.deepEqual(m.search(null), { notes: [], journal: [], digests: [] });
+  assert.deepEqual(m.search('needle', { projects: ['pjmissing1'] }), { notes: [], journal: [], digests: [] });
+});
+
+test('journal loading skips torn lines and failed writes still notify listeners', () => {
+  const dir = tmp();
+  const journalFile = join(dir, 'journal.jsonl');
+  writeFileSync(journalFile, `${JSON.stringify({ id: 'j-good', at: 1, title: 'Kept', summary: 'Good line' })}\n{torn line}\n`);
+  const m = createMemory(dir);
+  assert.deepEqual(m.journal().map((row) => row.id), ['j-good']);
+  const seen = [];
+  m.onChange(() => { throw new Error('listener failed'); });
+  m.onChange(() => seen.push('notified'));
+
+  const originalAppend = fs.appendFileSync;
+  try {
+    fs.appendFileSync = () => { throw new Error('disk full'); };
+    syncBuiltinESMExports();
+    assert.equal(m.addJournal({ title: 'Could not persist', summary: 'Still returned' }).title, 'Could not persist');
+  } finally {
+    fs.appendFileSync = originalAppend;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(seen, ['notified']);
+
+  const unreadableDir = tmp();
+  mkdirSync(join(unreadableDir, 'journal.jsonl'));
+  assert.deepEqual(createMemory(unreadableDir).journal(), []);
+});
+
+test('journal retention compacts past the configured threshold and keeps the newest 20000 rows', () => {
+  const dir = tmp();
+  const lines = Array.from({ length: 24_000 }, (_, i) => JSON.stringify({ id: `j-${i}`, at: i, title: `Task ${i}`, summary: '' }));
+  writeFileSync(join(dir, 'journal.jsonl'), `${lines.join('\n')}\n`);
+  const m = createMemory(dir);
+  const last = m.addJournal({ title: 'Newest task', summary: 'Newest summary' });
+  const rows = m.journal({ limit: 20_000 });
+  assert.equal(rows.length, 20_000);
+  assert.equal(rows[0].id, 'j-4001');
+  assert.equal(rows.at(-1).id, last.id);
 });
 
 test('memory text stays within budget and says how many notes are hidden', () => {
@@ -334,6 +533,35 @@ test('the topics file tracks the current topic and its history', () => {
   assert.equal(again.history('bot-a')[0].reason, 'manual');
 });
 
+test('topics handle quiet defaults, invalid cache files, empty titles, and an offline index', () => {
+  const now = 10_000;
+  assert.equal(rotationReason({ tasks: 1, lastActiveAt: 0, lastPrompt: 0 }, { idleHours: 1, maxContextK: 0 }, { now }), '');
+
+  const malformed = tmp();
+  writeFileSync(join(malformed, 'topics.json'), JSON.stringify({ history: [] }));
+  const empty = createTopics(malformed);
+  assert.deepEqual(empty.history('missing'), []);
+  assert.equal(empty.peek('missing'), null);
+
+  const legacy = tmp();
+  writeFileSync(join(legacy, 'topics.json'), JSON.stringify({ bots: { old: { current: { sessionId: 's-old', tasks: 0 }, history: [] } } }));
+  const migrated = createTopics(legacy);
+  migrated.noteTask('old', 's-old', 'Recovered title');
+  assert.deepEqual(migrated.peek('old').titles, ['Recovered title']);
+
+  const diskBlocker = join(tmp(), 'not-a-directory');
+  writeFileSync(diskBlocker, 'file');
+  const offline = createTopics(diskBlocker);
+  offline.current('bot', 'session');
+  offline.noteTask('bot', 'session', '');
+  assert.deepEqual(offline.peek('bot').titles, []);
+  assert.equal(offline.peek('bot').tasks, 1);
+  assert.equal(offline.rotate('bot', null, 'closed'), null);
+  assert.equal(offline.history('bot')[0].reason, 'closed');
+  offline.drop('bot');
+  assert.deepEqual(offline.history('bot'), []);
+});
+
 // --- model sources ------------------------------------------------------------------------------
 
 test('a custom endpoint becomes a bots- route with a key reference', () => {
@@ -350,6 +578,24 @@ test('a custom endpoint becomes a bots- route with a key reference', () => {
   assert.throws(() => profileFor({ name: 'x', baseURL: 'https://x', models: [] }), /model/);
 });
 
+test('custom endpoint profiles normalize malformed, duplicate and bounded model metadata', () => {
+  assert.equal(routeFor(null).startsWith('bots-custom-'), true);
+  assert.throws(() => profileFor({ name: 'Gateway', route: 'other-route', api: 'bad', baseURL: 'https://host', models: [' one ', null, { id: '', name: 'ignored' }, { id: 'model-z', name: 'N'.repeat(130), contextWindow: 2049 }, { id: 'model-z', contextWindow: 500 }, { id: 'model-small', contextWindow: 1023 }, 'model-a'], }), /not a Bots endpoint/);
+
+  const { route, profile } = profileFor({ name: '  ', route: 'bots-custom-route', api: 'not-supported', baseURL: ' https://host/// ', models: [' one ', null, { id: '', name: 'ignored' }, { id: 'model-z', name: 'N'.repeat(130), contextWindow: 2049 }, { id: 'model-z', contextWindow: 500 }, { id: 'model-small', contextWindow: 1023 }, 'model-a'] });
+  assert.equal(route, 'bots-custom-route');
+  assert.deepEqual(profile.models, [{ id: 'one' }, { id: 'model-z', name: 'N'.repeat(120), contextWindow: 2049 }, { id: 'model-small' }, { id: 'model-a' }]);
+  assert.equal(profile.api, 'openai-completions');
+  assert.equal(profile.displayName, route);
+  assert.equal(profile.baseURL, 'https://host');
+  assert.throws(() => profileFor({ name: 'No route', route: '', baseURL: 'https://host', models: [] }), /at least one model/);
+  assert.throws(() => profileFor({ name: 'No models array', route: 'bots-empty', baseURL: 'https://host', models: 'm' }), /at least one model/);
+  assert.equal(profileFor({ name: null, route: 'bots-unnamed', baseURL: 'https://host', models: ['m'] }).profile.displayName, 'bots-unnamed');
+
+  assert.deepEqual(endpointView('bots-example', undefined, false), { route: 'bots-example', name: 'bots-example', api: 'openai-completions', baseURL: '', models: [], keyConfigured: false });
+  assert.deepEqual(endpointView('bots-example', { models: ['m', { id: 'n', name: 'Named', contextWindow: 8192 }] }, 1).models, [{ id: 'm' }, { id: 'n', name: 'Named', contextWindow: 8192 }]);
+});
+
 test('model discovery reads OpenAI- and Anthropic-style lists', async () => {
   const seen = [];
   const fetchImpl = async (url, init) => {
@@ -362,6 +608,38 @@ test('model discovery reads OpenAI- and Anthropic-style lists', async () => {
   assert.deepEqual(await discoverModels({ api: 'anthropic-messages', baseURL: 'https://anthropic.example', key: 'k', fetchImpl }), [{ id: 'claude-x', name: 'Claude X' }]);
   assert.equal(seen[1].url, 'https://anthropic.example/v1/models?limit=1000');
   assert.equal(seen[1].headers['x-api-key'], 'k');
+});
+
+test('model discovery handles provider URL variants, response shapes and failures', async () => {
+  const seen = [];
+  const bodies = [
+    { models: [{ name: 'models/gemini-pro', displayName: 'Gemini Pro' }, { name: 'models/gemini-mini' }, {}] },
+    [{ name: 'models/alpha', display_name: 'Alpha' }, { id: 'beta', displayName: 'Beta' }, null],
+    { unexpected: true },
+  ];
+  const fetchImpl = async (url, init) => {
+    seen.push({ url, init });
+    return { ok: true, json: async () => bodies.shift() };
+  };
+  assert.deepEqual(await discoverModels({ api: 'google-generative-ai', baseURL: 'https://g.example/v1beta', key: 'g-key', fetchImpl, signal: 'caller-signal' }), [{ id: 'gemini-mini' }, { id: 'gemini-pro', name: 'Gemini Pro' }]);
+  assert.equal(seen[0].url, 'https://g.example/v1beta/models?pageSize=1000');
+  assert.equal(seen[0].init.headers['x-goog-api-key'], 'g-key');
+  assert.equal(seen[0].init.signal, 'caller-signal');
+
+  assert.deepEqual(await discoverModels({ api: 'anthropic-messages', baseURL: 'https://a.example/v1', fetchImpl }), [{ id: 'alpha', name: 'Alpha' }, { id: 'beta', name: 'Beta' }]);
+  assert.equal(seen[1].url, 'https://a.example/v1/models?limit=1000');
+  assert.equal(seen[1].init.headers['anthropic-version'], '2023-06-01');
+  assert.deepEqual(await discoverModels({ api: 'openai-responses', baseURL: 'https://o.example', fetchImpl, key: '' }), []);
+  assert.equal(seen[2].url, 'https://o.example/models');
+  assert.equal('authorization' in seen[2].init.headers, false);
+  assert.match(String(seen[2].init.signal), /AbortSignal/);
+
+  await assert.rejects(discoverModels({ api: 'openai-completions', baseURL: 'https://o.example', fetchImpl: async () => ({ ok: false, status: 401, statusText: 'Unauthorized' }) }), /401 Unauthorized/);
+  await assert.rejects(discoverModels({ api: 'openai-completions', baseURL: 'https://o.example', fetchImpl: async () => ({ ok: false, status: 500 }) }), /500\s+from/);
+  await assert.rejects(discoverModels({ api: 'openai-completions', baseURL: 'ftp://invalid', fetchImpl }), /base URL/);
+  await assert.rejects(discoverModels({ api: 'openai-completions', baseURL: null, fetchImpl }), /base URL/);
+  await discoverModels({ api: 'google-generative-ai', baseURL: 'https://g.example', fetchImpl });
+  assert.equal(seen[3].url, 'https://g.example/v1beta/models?pageSize=1000');
 });
 
 const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
@@ -392,14 +670,78 @@ test('a Codex CLI login is read without exposing tokens to the page, and Claude 
   assert.equal(readCodexAuth(join(tmp(), 'none.json')).reason, 'missing');
 });
 
+test('Codex auth handles damaged files, API-key-only files, and token claim fallbacks', () => {
+  const home = tmp();
+  mkdirSync(join(home, '.codex'));
+  const file = join(home, '.codex', 'auth.json');
+  writeFileSync(file, '{');
+  assert.deepEqual(readCodexAuth(file), { ok: false, reason: 'unreadable' });
+
+  writeFileSync(file, JSON.stringify({ OPENAI_API_KEY: 'present' }));
+  assert.deepEqual(readCodexAuth(file), { ok: false, reason: 'api-key' });
+  writeFileSync(file, JSON.stringify({ tokens: {} }));
+  assert.deepEqual(readCodexAuth(file), { ok: false, reason: 'unreadable' });
+
+  const access = jwt({ exp: 0, 'https://api.openai.com/auth': { chatgpt_account_id: 'claims-account' }, 'https://api.openai.com/profile': { email: 'claims@example.com' } });
+  writeFileSync(file, JSON.stringify({ tokens: { access_token: access, id_token: jwt({}), refresh_token: 'r', account_id: '' } }));
+  const claimsAuth = readCodexAuth(file);
+  assert.deepEqual({ ...claimsAuth, expires: 0 }, { ok: true, email: 'claims@example.com', plan: '', accountId: 'claims-account', access, refresh: 'r', expires: 0 });
+  assert.ok(Math.abs(claimsAuth.expires - (Date.now() + 3600_000)) < 100);
+
+  writeFileSync(file, JSON.stringify({ tokens: { access_token: 'bad.jwt', id_token: 'also-bad', refresh_token: 'r', account_id: '' } }));
+  const noClaims = readCodexAuth(file);
+  assert.equal(noClaims.ok, true);
+  assert.equal(noClaims.email, '');
+  assert.equal(noClaims.accountId, '');
+  assert.equal(noClaims.plan, '');
+  assert.equal(noClaims.access, 'bad.jwt');
+});
+
+test('Codex token writes keep the rest of the file and use the secure mode if stat fails', () => {
+  const home = tmp();
+  const file = join(home, 'auth.json');
+  writeFileSync(file, JSON.stringify({ auth_mode: 'chatgpt', tokens: null }));
+  const originalStatSync = fs.statSync;
+  try {
+    fs.statSync = () => { throw new Error('stat unavailable'); };
+    syncBuiltinESMExports();
+    writeCodexTokens(file, { access: 'new-access', refresh: 'new-refresh', accountId: '' });
+  } finally {
+    fs.statSync = originalStatSync;
+    syncBuiltinESMExports();
+  }
+  const updated = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(updated.auth_mode, 'chatgpt');
+  assert.deepEqual(updated.tokens, { access_token: 'new-access', refresh_token: 'new-refresh' });
+  assert.ok(updated.last_refresh);
+});
+
+test('login detection reports unreadable Codex auth and finds Gemini CLI and Copilot', () => {
+  const home = tmp();
+  mkdirSync(join(home, '.codex'));
+  mkdirSync(join(home, '.gemini'));
+  mkdirSync(join(home, '.config', 'github-copilot'), { recursive: true });
+  writeFileSync(join(home, '.codex', 'auth.json'), '{');
+  writeFileSync(join(home, '.gemini', 'oauth_creds.json'), '{}');
+  writeFileSync(join(home, '.config', 'github-copilot', 'apps.json'), '{}');
+  const logins = detectLogins(home);
+  assert.deepEqual(logins.find((login) => login.id === 'codex'), { id: 'codex', name: 'Codex CLI', product: 'ChatGPT', found: false, note: 'unreadable', supported: true, route: 'openai-codex' });
+  assert.equal(logins.find((login) => login.id === 'gemini-cli').found, true);
+  assert.equal(logins.find((login) => login.id === 'copilot').found, true);
+});
+
 test('the Codex login stays in sync both ways', async () => {
   const home = codexHome('r1');
   const file = join(home, '.codex', 'auth.json');
   let record;
-  const sync = createCodexSync({ file, readRecord: async () => record, writeRecord: async (c) => (record = c) });
+  const logs = [];
+  const sync = createCodexSync({ file, readRecord: async () => record, writeRecord: async (c) => (record = c), log: (line) => logs.push(line) });
   assert.equal(await sync.syncOnce(), 'to-harness');
   assert.equal(record.refresh, 'r1');
   assert.equal(await sync.syncOnce(), 'same');
+  record = { ...record, access: 'older-access', expires: undefined };
+  assert.equal(await sync.syncOnce(), 'to-harness');
+  assert.equal(record.access, readCodexAuth(file).access);
   // Harness refreshed: the new tokens go back to the Codex CLI, everything else in its file kept.
   record = { ...record, access: jwt({ exp: 2_100_000_000 }), refresh: 'r2', expires: 2_100_000_000_000 };
   assert.equal(await sync.syncOnce(), 'to-codex');
@@ -416,6 +758,33 @@ test('the Codex login stays in sync both ways', async () => {
   // Signed in to another ChatGPT account on one side: nothing is overwritten.
   record = { ...record, refresh: 'other', accountId: 'acc-other' };
   assert.equal(await sync.syncOnce(), 'conflict');
+  assert.equal(logs.filter((line) => line.includes('different ChatGPT accounts')).length, 1);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).tokens.refresh_token, 'r3');
   assert.equal(record.refresh, 'other');
+});
+
+test('Codex sync defaults its auth path and imports old non-OAuth or incomplete records', async () => {
+  const home = tmp();
+  const previousCodexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  try {
+    const missing = createCodexSync({ readRecord: async () => undefined, writeRecord: async () => assert.fail('missing auth must not write') });
+    assert.equal(await missing.syncOnce(), 'missing');
+    assert.equal(codexAuthFile(), join(home, 'auth.json'));
+
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'auth.json'), JSON.stringify({ tokens: { access_token: jwt({ exp: 2_100_000_000 }), refresh_token: 'r', account_id: 'acc' } }));
+    let record = { type: 'api-key', refresh: 'old' };
+    const sync = createCodexSync({ file: join(home, 'auth.json'), readRecord: async () => record, writeRecord: async (next) => (record = next) });
+    assert.equal(await sync.syncOnce(), 'to-harness');
+    record = { type: 'oauth', access: 'old-access' };
+    assert.equal(await sync.syncOnce(), 'to-harness');
+
+    let olderRecord = { type: 'oauth', access: 'old-access', refresh: 'old-refresh' };
+    const firstComparison = createCodexSync({ file: join(home, 'auth.json'), readRecord: async () => olderRecord, writeRecord: async (next) => (olderRecord = next) });
+    assert.equal(await firstComparison.syncOnce(), 'to-harness');
+  } finally {
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousCodexHome;
+  }
 });

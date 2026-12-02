@@ -37,6 +37,9 @@ test('transient errors: refused, reset and timed-out connections', () => {
   assert.equal(isTransient(new Error('wrapped', { cause: { status: 504 } })), true);
   assert.equal(isTransient({ error: { status: 500, message: 'oops' } }), true, 'event data wrapper');
   assert.equal(isTransient({ error: { message: 'Invalid API key' } }), false);
+  assert.equal(isTransient({ message: 'connection reset' }), true, 'an error-shaped object can carry transient text');
+  assert.equal(isTransient({ message: 'insufficient_quota' }), false, 'quota text is decisive without a known status');
+  assert.equal(isTransient({ message: 'HTTP 401 Unauthorized' }), false, 'a non-transient status in the message is decisive');
   const timeout = new Error('The operation was aborted due to timeout');
   timeout.name = 'TimeoutError';
   assert.equal(isTransient(timeout), true);
@@ -122,6 +125,7 @@ test('a quiet working ticket gets one status check after stallMinutes', () => {
   // A recent report or human message keeps it quiet-free.
   assert.equal(checkTickets([working('t1', 30, { reports: [{ at: ago(3), status: 'progress', text: '…' }] })], rules, NOW).length, 0);
   assert.equal(checkTickets([working('t1', 30, { lastHumanAt: ago(3) })], rules, NOW).length, 0);
+  assert.deepEqual(checkTickets([{ ...working('t1', 25, { reports: null }), backgroundJobs: undefined }], rules, NOW), [{ kind: 'nudge', ticketId: 't1', quietMinutes: 25 }]);
 });
 
 test('the watchdog leaves busy, offline and non-working tickets alone', () => {
@@ -226,6 +230,8 @@ test('reminders are per requester; user and archived tickets are skipped', () =>
   ];
   assert.deepEqual(requesterReminders(items, facts, NOW), [{ sessionId: 'home-atlas', botId: 'b-atlas', ticketIds: ['t1'] }]);
   assert.deepEqual(requesterReminders(undefined, facts, NOW), []);
+  const noBotId = asked('t6', 'done', { requester: { kind: 'session', sessionId: 'home-atlas' } });
+  assert.deepEqual(requesterReminders([noBotId], facts, NOW), [{ sessionId: 'home-atlas', ticketIds: ['t6'] }]);
 });
 
 test('a requester that is an ended task is not reminded: its work is over', () => {

@@ -432,6 +432,65 @@ test('the words follow the language Harness shows, not the browser', async () =>
   assert.match(textOf(p.render()), /Skip this version/);
 });
 
+test('language and title resolution failures fall back to the page language and bundle name', async () => {
+  const remote = fakeRemote({ bundles: [bundle('@kadaliao/dsh-bots', '0.17.2')], versions: newer, update: () => ({}) });
+  const p = start('@kadaliao/dsh-bots', remote, { resolve() { throw new Error('locale unavailable'); } });
+  await p.api.check(remote);
+  assert.match(textOf(p.render()), /bots中 有新版本 0\.18\.0/);
+});
+
+test('blocked local storage does not stop checks or hide in-memory offers', async () => {
+  const remote = fakeRemote({ bundles: [bundle('@kadaliao/dsh-bots', '0.17.2')], versions: newer, update: () => ({}) });
+  const p = start('@kadaliao/dsh-bots', remote);
+  window.localStorage = {
+    getItem() { throw new Error('storage unavailable'); },
+    setItem() { throw new Error('storage unavailable'); },
+  };
+  assert.deepEqual(p.api.readStore().offers, []);
+  await p.api.check(remote);
+  assert.deepEqual(p.api.state().offers.map((offer) => offer.version), ['0.18.0']);
+  assert.deepEqual(p.api.readStore().offers, [], 'the in-memory state remains useful when persistence fails');
+});
+
+test('the shared hub contains broken copies, and a frozen page keeps a local hub', () => {
+  const remote = fakeRemote({ bundles: [], versions: {}, update: () => ({}) });
+  const first = start('@kadaliao/dsh-bots', remote);
+  const second = start('@kadaliao/dsh-images', remote);
+  const members = first.api.hub.members;
+  const originalDeactivate = members[0].deactivate;
+  const originalNotify = members[0].notify;
+  let notified = 0;
+  members[0].deactivate = () => { throw new Error('old copy already stopped'); };
+  members[0].notify = () => { throw new Error('old copy render failed'); };
+  members[1].notify = () => { notified += 1; };
+  const newest = start('@kadaliao/dsh-atlas', remote, { impl: 2 });
+  assert.equal(first.api.leader().name, '@kadaliao/dsh-atlas');
+  assert.ok(notified > 0, 'a bad copy does not prevent its sibling from receiving updates');
+  members[0].deactivate = originalDeactivate;
+  members[0].notify = originalNotify;
+
+  const page = globalThis.window;
+  const { __kadaliaoDshUpdates: _sharedHub, ...pageState } = page;
+  globalThis.window = Object.freeze(pageState);
+  const frozenPage = globalThis.window;
+  const isolated = start('@kadaliao/dsh-bots', remote);
+  assert.equal(isolated.api.hub.members.length, 1);
+  assert.equal(frozenPage.__kadaliaoDshUpdates, undefined, 'a frozen page cannot store the cross-copy hub');
+});
+
+test('remote event registration and cleanup failures leave manual checks available', async () => {
+  const remoteWithoutEvents = fakeRemote({ bundles: [bundle('@kadaliao/dsh-bots', '0.17.2')], versions: newer, update: () => ({}) });
+  remoteWithoutEvents.$on = () => { throw new Error('event service unavailable'); };
+  const p = start('@kadaliao/dsh-bots', remoteWithoutEvents);
+  await p.api.check(remoteWithoutEvents);
+  assert.deepEqual(p.api.state().offers.map((offer) => offer.version), ['0.18.0']);
+
+  const remoteWithStaleEvents = fakeRemote({ bundles: [], versions: {}, update: () => ({}) });
+  remoteWithStaleEvents.$on = () => () => { throw new Error('event listener already removed'); };
+  const q = start('@kadaliao/dsh-images', remoteWithStaleEvents);
+  assert.doesNotThrow(() => q.dispose());
+});
+
 test('the first check waits for the page to settle, then every six hours', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const remote = fakeRemote({ bundles: [bundle('@kadaliao/dsh-bots', '0.17.2')], versions: newer, update: () => ({}) });

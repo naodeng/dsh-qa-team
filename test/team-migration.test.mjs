@@ -33,8 +33,10 @@ test('a lead that is the dispatcher becomes the front desk: its text, its lead s
 
 test('a lead app on the dispatcher is turned off, its keys kept', () => {
   const github = { id: 'g', template: 'github', enabled: true, values: { token: 'x' } };
-  const plan = planTeamMigration({ bots: [bot('l', 'dev', 'lead', 'en', { apps: [github], skills: [{ name: 'minimalist-coding', source: 'dsh' }] })], entries: [], deskId: 'l', deskText });
-  assert.deepEqual(plan.bots[0].patch, { persona: 'desk persona en', bio: 'desk bio en', skills: [], apps: [{ ...github, enabled: false }] });
+  const disabled = { id: 'off', template: 'github', enabled: false, values: { token: 'kept' } };
+  const unrelated = { id: 'other', template: 'unmanaged', enabled: true, values: { token: 'untouched' } };
+  const plan = planTeamMigration({ bots: [bot('l', 'dev', 'lead', 'en', { apps: [github, disabled, unrelated], skills: [{ name: 'minimalist-coding', source: 'dsh' }] })], entries: [], deskId: 'l', deskText });
+  assert.deepEqual(plan.bots[0].patch, { persona: 'desk persona en', bio: 'desk bio en', skills: [], apps: [{ ...github, enabled: false }, disabled, unrelated] });
 });
 
 test('members read as the current template; edited text, a lead that is not the dispatcher, and your own bots stay', () => {
@@ -162,4 +164,88 @@ test('0.16: the dispatcher\'s routines the company\'s lead runs now, still as hi
 test('0.16: a 0.11.0 member routine the company\'s lead runs now still goes to the dispatcher first', () => {
   const plan = planTeamMigration({ bots: [bot('d', 'opc', 'atlas', 'en'), bot('h', 'opc', 'harbor', 'en')], entries: [entry('i', 'h', 'opc', 'harbor', 0, 'en')], deskId: 'd', deskText });
   assert.deepEqual(plan.moves.map((m) => [m.id, m.title]), [['i', 'Inbox sweep']]);
+});
+
+test('0.16: a template task may resolve to its current bot when lead ownership changed', () => {
+  const team = TEAMS.find((t) => t.id === 'opc');
+  const originalLead = team.lead;
+  const currentPrompt = desk('opc', 'Market pulse').prompt.en;
+  team.lead = 'different-lead';
+  try {
+    const plan = planTeamMigration({
+      bots: [bot('e', 'opc', 'echo', 'en')],
+      entries: [entry('market', 'e', 'opc', 'echo', 0, 'en')],
+      deskId: 'different-dispatcher',
+      deskText,
+    });
+    assert.deepEqual(plan.edits, [{ id: 'market', prompt: currentPrompt }]);
+  } finally {
+    team.lead = originalLead;
+  }
+});
+
+test('0.16: an old routine stays untouched when no current template owns it', () => {
+  const team = TEAMS.find((t) => t.id === 'opc');
+  const lead = team.bots.find((b) => b.key === team.lead);
+  const originalTasks = lead.tasks;
+  const originalDesk = team.desk;
+  lead.tasks = [];
+  team.desk = [];
+  try {
+    const plan = planTeamMigration({
+      bots: [bot('e', 'opc', 'echo', 'en')],
+      entries: [entry('market', 'e', 'opc', 'echo', 0, 'en')],
+      deskId: 'different-dispatcher',
+      deskText,
+    });
+    assert.deepEqual([plan.edits, plan.moves, plan.drops], [[], [], []]);
+  } finally {
+    lead.tasks = originalTasks;
+    if (originalDesk === undefined) delete team.desk;
+    else team.desk = originalDesk;
+  }
+});
+
+test('migration tolerates missing current teams, nullable app/skill lists and absent dispatcher desks', () => {
+  const teamIndex = TEAMS.findIndex((t) => t.id === 'opc');
+  const [opc] = TEAMS.splice(teamIndex, 1);
+  try {
+    const absent = planTeamMigration({
+      bots: [bot('e', 'opc', 'echo', 'en')],
+      entries: [entry('market', 'e', 'opc', 'echo', 0, 'en')],
+      deskId: 'different-dispatcher', deskText,
+    });
+    assert.deepEqual([absent.edits, absent.moves, absent.drops], [[], [], []]);
+  } finally {
+    TEAMS.splice(teamIndex, 0, opc);
+  }
+
+  const nullLists = planTeamMigration({
+    bots: [bot('d', 'opc', 'atlas', 'en', { skills: null, apps: null })],
+    entries: [], deskId: 'd', deskText,
+  });
+  assert.deepEqual(nullLists.bots, [{ id: 'd', patch: { persona: 'desk persona en', bio: 'desk bio en' } }]);
+
+  const noDeskId = planTeamMigration({
+    bots: [bot('h', 'opc', 'harbor', 'en')],
+    entries: [entry('inbox', 'h', 'opc', 'harbor', 0, 'en')],
+    deskId: null, deskText,
+  });
+  assert.deepEqual(noDeskId.moves, []);
+
+  const content = TEAMS.find((t) => t.id === 'content');
+  const originalDesk = content.desk;
+  delete content.desk;
+  try {
+    const noCurrentDesk = planTeamMigration({
+      bots: [bot('editor', 'content', 'editor', 'en')],
+      entries: [entry('plan', 'editor', 'content', 'editor', 0, 'en')],
+      deskId: 'dispatcher', deskText,
+    });
+    assert.deepEqual(noCurrentDesk.moves, []);
+    assert.deepEqual(planLeadMigration({ bots: [{ id: 'worker', team: 'content', role: 'bot' }], entries: [], deskId: null, giveLeads: false }), { bots: [], edits: [] });
+  } finally {
+    content.desk = originalDesk;
+  }
+  assert.deepEqual(deskTasksOfLead('opc', null), []);
 });

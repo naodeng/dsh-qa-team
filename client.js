@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@kadaliao/dsh-bots',
+  id: 'dsh-qa-team',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -337,6 +337,19 @@ window.__ModuleLoader__.load({
       }, []);
       return s[key];
     }
+    async function readAllQASkills() {
+      const items = [];
+      let cursor = '';
+      let first = null;
+      do {
+        const page = await getJson(`qa/catalog?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+        if (!page) return { status: 'unavailable', items: [] };
+        first ??= page;
+        items.push(...(Array.isArray(page.items) ? page.items : []));
+        cursor = page.nextCursor ?? '';
+      } while (cursor);
+      return { ...first, items, total: items.length };
+    }
     const teamsOf = () => (Array.isArray(store.teams) ? store.teams : []);
     const botsOf = () => (Array.isArray(store.state?.bots) ? store.state.bots : []);
     /**
@@ -563,7 +576,7 @@ window.__ModuleLoader__.load({
     }
     /** The builder's form for a timing (or a fresh one). */
     function formFromTiming(timing, zone) {
-      const base = { mode: 'daily', at: localInput(Date.now() + 3_600_000), everyN: 1, everyUnit: 'hours', time: '09:00', weekdays: [1, 2, 3, 4, 5], cron: '0 9 * * 1-5', tz: zone || localZone() };
+      const base = { mode: 'daily', at: localInput(Date.now() + 3_600_000), everyN: 1, everyUnit: 'hours', time: '09:00', weekdays: [1, 2, 3, 4, 5], cron: '0 9 * * 1-5', tz: zone };
       const k = timing?.kind;
       if (k === 'daily' && timing.daily) return { ...base, mode: 'daily', time: hhmm(timing.daily.time) || base.time, tz: timing.daily.time_zone || base.tz };
       if (k === 'weekly' && timing.weekly) return { ...base, mode: 'weekly', time: hhmm(timing.weekly.time) || base.time, weekdays: timing.weekly.weekdays ?? base.weekdays, tz: timing.weekly.time_zone || base.tz };
@@ -634,7 +647,6 @@ window.__ModuleLoader__.load({
       arrow: (s = 12) => svg(s, ['M5 12h14', 'M13 6l6 6-6 6']),
       clock: (s = 14) => svg(s, ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 7v5l3 2']),
       play: (s = 13) => svg(s, ['M7 5l12 7-12 7V5z']),
-      pause: (s = 13) => svg(s, ['M8 5v14', 'M16 5v14']),
       edit: (s = 13) => svg(s, ['M4 20h4L19 9l-4-4L4 16v4z', 'M14 6l4 4']),
       trash: (s = 13) => svg(s, ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13']),
       check: (s = 13) => svg(s, ['M5 12.5l4.5 4.5L19 7']),
@@ -1781,8 +1793,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
           onRetry ? h('button', { type: 'button', className: 'dshb-link', 'data-dsh-bots-resend': m.id, onClick: () => onRetry(m), style: { fontSize: TINY, color: C.error, fontWeight: 600 } }, t('resend')) : null,
         );
       }
-      if (m.pending) return h('span', { 'data-dsh-bots-pending': m.id, title: t('msgPendingHint'), style: { fontSize: TINY, color: C.faint } }, t('msgPending'));
-      return null;
+      return h('span', { 'data-dsh-bots-pending': m.id, title: t('msgPendingHint'), style: { fontSize: TINY, color: C.faint } }, t('msgPending'));
     }
 
     function MessageRow({ t, m, botId, grouped, names, onReply, onRetry, moved = false, quote = null, onQuote }) {
@@ -2220,13 +2231,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       return url ? unfurls.get(url)?.card ?? null : null;
     }
 
-    const hostOf = (u) => {
-      try {
-        return new URL(u).hostname.replace(/^www\./, '');
-      } catch {
-        return str(u);
-      }
-    };
+    const hostOf = (u) => new URL(u).hostname.replace(/^www\./, '');
     const fmtCount = (n) => {
       if (!Number.isFinite(n)) return '';
       try {
@@ -3651,6 +3656,166 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       if (column === 'done' && row.status !== 'done' && row.status !== 'stopped') return 'done';
       return '';
     };
+    /** A project's workflow stays on the existing request board; its work is still ordinary Bot Tickets. */
+    function QAProjectWorkflow({ t, lang, project, library, toast, onOpenTicket }) {
+      const folder = project?.dir ? `qa/project-files?project=${encodeURIComponent(project.id)}` : `qa/project-files?project=${encodeURIComponent(project?.id ?? '')}`;
+      const { data: scan, failed: scanFailed, reload: reloadScan } = useJson(folder, 30_000);
+      const { data: runData, reload: reloadRuns } = useJson(`qa/runs?project=${encodeURIComponent(project?.id ?? '')}`, 5_000);
+      const [workflowId, setWorkflowId] = useState('sprint');
+      const [readiness, setReadiness] = useState(null);
+      const [autoFlow, setAutoFlow] = useState(true);
+      const [comment, setComment] = useState('');
+      const [reviewTargets, setReviewTargets] = useState([]);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const workflows = [...(library?.workflowPresets ?? []), ...(library?.workflows ?? [])];
+      const uniqueWorkflows = [...new Map(workflows.map((workflow) => [workflow.id, workflow])).values()];
+      const projectLanguage = project?.language === 'en' ? 'en' : 'zh';
+      useEffect(() => {
+        if (uniqueWorkflows.length && !uniqueWorkflows.some((workflow) => workflow.id === workflowId)) setWorkflowId(uniqueWorkflows[0].id);
+      }, [uniqueWorkflows.map((workflow) => workflow.id).join('|')]);
+      useEffect(() => {
+        let current = true;
+        setReadiness(null);
+        void postJson('qa/readiness', { workflowId, lang: projectLanguage, outputFormat: project?.defaultOutputFormat ?? '' })
+          .then((result) => { if (current) setReadiness(result); });
+        return () => { current = false; };
+      }, [project?.id, workflowId, projectLanguage, project?.defaultOutputFormat]);
+      const runs = Array.isArray(runData?.runs) ? runData.runs : [];
+      const latestRun = runs.slice().sort((a, b) => Number(b.createdAt) - Number(a.createdAt))[0] ?? null;
+      const activeStage = latestRun?.stageRuns?.find((stage) => ['RUNNING', 'WAITING_REVIEW', 'REWORK'].includes(stage.status))
+        ?? latestRun?.stageRuns?.at(-1)
+        ?? null;
+      useEffect(() => {
+        setReviewTargets(activeStage?.roleIds ?? []);
+      }, [latestRun?.runId, activeStage?.id, activeStage?.attempt]);
+      const attempt = activeStage?.attempts?.at(-1);
+      const waitingReview = latestRun?.status === 'WAITING_REVIEW' && activeStage?.status === 'WAITING_REVIEW';
+      const readableCount = Array.isArray(scan?.readable) ? scan.readable.length : 0;
+      const delegatedCount = Array.isArray(scan?.delegated) ? scan.delegated.length : 0;
+      const skippedCount = Array.isArray(scan?.skipped) ? scan.skipped.length : 0;
+      const ready = readiness?.ready === true;
+      const canStart = Boolean(project?.dir && ready && scan && !scanFailed && !busy && uniqueWorkflows.some((workflow) => workflow.id === workflowId));
+      const readinessLabel = (item) => t(item.kind === 'bot' ? 'qaReadyBot' : item.kind === 'skill' ? 'qaReadySkill' : item.kind === 'format-capability' ? 'qaReadyFormat' : item.kind === 'role' ? 'qaReadyRole' : 'qaReadyWorkflow');
+      const readinessWarningLabel = (item) => {
+        if (item.kind === 'language') {
+          const requested = item.requested === 'en' ? t('projectLanguageEn') : t('projectLanguageZh');
+          const available = (item.available ?? []).map((language) => language === 'en' ? t('projectLanguageEn') : t('projectLanguageZh')).join(', ');
+          return t('qaWarningLanguageFallback', { requested, available });
+        }
+        return t(item.kind === 'skill-version' ? 'qaWarningSkillVersion' : item.kind === 'workflow-maturity' ? 'qaWarningWorkflowPreview' : 'qaWarningGeneral');
+      };
+      const statusLabel = (status) => t(`qaRunStatus_${String(status ?? '').toLowerCase()}`);
+      const refreshReadiness = () => void postJson('qa/readiness', { workflowId, lang: projectLanguage, outputFormat: project?.defaultOutputFormat ?? '' }).then(setReadiness);
+      const runAction = async (body) => {
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        const result = await postJson('qa/runs', body);
+        if (result?.ok === false) setError(result.reason || t('qaRunActionFailed'));
+        else {
+          setComment('');
+          await reloadRuns();
+          await refreshState();
+          toast(body.action === 'start' ? t('qaRunStarted') : body.decision === 'PASS' ? t('qaRunApproved') : t('qaRunReturned'));
+        }
+        setBusy(false);
+      };
+      return h(
+        'section',
+        { className: 'dshb-card', 'data-dsh-bots-qa-project-workflow': project?.id, style: { display: 'flex', flexDirection: 'column', gap: 12, borderColor: C.border1 } },
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+          h('div', { style: { minWidth: 0 } },
+            h('div', { style: { fontSize: 15, fontWeight: 700, color: C.primary } }, t('qaProjectWorkflowTitle')),
+            h('div', { style: { marginTop: 3, fontSize: TINY, color: C.muted } }, t('qaProjectWorkflowHint')),
+          ),
+          h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+            h(Badge, { color: latestRun ? latestRun.status === 'COMPLETED' ? C.success : latestRun.status === 'BLOCKED' ? C.error : C.label : C.muted, 'data-dsh-bots-qa-run-status': latestRun?.status ?? 'idle' }, latestRun ? statusLabel(latestRun.status) : t('qaRunStatus_idle')),
+            latestRun ? h(Btn, { size: 'sm', kind: 'ghost', onClick: () => void reloadRuns(), 'data-dsh-bots-qa-run-refresh': true }, t('refresh')) : null,
+          ),
+        ),
+        project?.dir
+          ? h('div', { 'data-dsh-bots-qa-project-scan': true, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 7, fontSize: TINY, color: C.muted } },
+              scanFailed ? t('qaProjectScanFailed') : scan ? t('qaProjectScanSummary', { readable: readableCount, delegated: delegatedCount, skipped: skippedCount }) : t('loading'),
+              scan ? h(Btn, { size: 'sm', kind: 'ghost', onClick: () => void reloadScan(), 'data-dsh-bots-qa-project-scan-refresh': true }, t('refresh')) : null,
+            )
+          : h('div', { style: { fontSize: TINY, color: C.error }, 'data-dsh-bots-qa-project-folder-missing': true }, t('qaProjectFolderRequired')),
+        scan ? h('details', { 'data-dsh-bots-qa-project-files': true, style: { fontSize: TINY, color: C.muted } },
+          h('summary', { style: { cursor: 'pointer', color: C.label } }, t('qaProjectScanFiles', { n: readableCount + delegatedCount + skippedCount })),
+          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginTop: 7, padding: 10, borderRadius: 8, background: C.layer2 } },
+            h('div', null, h('strong', null, t('qaProjectFilesReadable')), (scan.readable ?? []).map((file) => h('div', { key: file.path, className: 'dshb-mono' }, file.path))),
+            h('div', null, h('strong', null, t('qaProjectFilesDelegated')), (scan.delegated ?? []).map((file) => h('div', { key: file.path, className: 'dshb-mono' }, file.path))),
+            h('div', null, h('strong', null, t('qaProjectFilesSkipped')), (scan.skipped ?? []).map((file) => h('div', { key: file.path, title: file.reason }, h('span', { className: 'dshb-mono' }, file.path), ` · ${file.reason}`))),
+          ),
+        ) : null,
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) auto', gap: 10, alignItems: 'end' } },
+          h('label', { style: { display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0, fontSize: TINY, fontWeight: 600, color: C.muted } },
+            t('qaWorkflow'),
+            h('select', { className: 'dshb-input', value: workflowId, onChange: (event) => setWorkflowId(event.target.value), 'data-dsh-bots-qa-project-workflow-select': true },
+              uniqueWorkflows.map((workflow) => h('option', { key: workflow.id, value: workflow.id }, pick(workflow.name, lang))),
+            ),
+          ),
+          h(Btn, { kind: 'primary', disabled: !canStart, onClick: () => void runAction({ action: 'start', projectId: project.id, workflowId, autoFlow }), 'data-dsh-bots-qa-run-start': true }, t('qaRunStart')),
+        ),
+        h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: TINY, color: C.muted } },
+          h('input', { type: 'checkbox', checked: autoFlow, onChange: (event) => setAutoFlow(event.target.checked), 'data-dsh-bots-qa-auto-flow': true }),
+          h('span', null, t('qaAutoFlow')),
+          h('span', { style: { color: C.faint } }, t('qaAutoFlowHint')),
+        ),
+        readiness && !ready
+          ? h('div', { 'data-dsh-bots-qa-readiness': 'blocked', style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 10px', borderRadius: 8, background: C.layer2, fontSize: TINY, color: C.muted } },
+              h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 } },
+                h('strong', { style: { color: C.primary } }, t('qaReadinessBlocked')),
+                h(Btn, { size: 'sm', kind: 'ghost', onClick: refreshReadiness, 'data-dsh-bots-qa-readiness-refresh': true }, t('qaReadinessRefresh')),
+              ),
+              (readiness.missing ?? []).map((item, index) => h('div', { key: `${item.kind}:${item.roleId ?? ''}:${index}` }, `· ${readinessLabel(item)}${item.roleId ? ` · ${item.roleId}` : ''}`)),
+            )
+          : null,
+        readiness?.warnings?.length
+          ? h('div', { 'data-dsh-bots-qa-readiness-warnings': true, style: { display: 'flex', flexDirection: 'column', gap: 3, padding: '8px 10px', borderRadius: 8, background: C.layer2, fontSize: TINY, color: C.muted } },
+              h('strong', { style: { color: C.primary } }, t('qaReadinessWarnings')),
+              readiness.warnings.map((item, index) => h('div', { key: item.kind + ':' + (item.roleId ?? '') + ':' + index }, '· ' + readinessWarningLabel(item))),
+            )
+          : null,
+        latestRun
+          ? h('div', { 'data-dsh-bots-qa-latest-run': latestRun.runId, style: { display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: `1px solid ${C.border1}` } },
+              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
+                h('span', { style: { fontSize: SMALL, fontWeight: 650 } }, activeStage ? pick(activeStage.name, projectLanguage) : latestRun.runId),
+                h('span', { style: { fontSize: TINY, color: C.muted } }, t('qaRunReports', { n: attempt?.reports?.length ?? 0 })),
+              ),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5 } }, latestRun.stageRuns?.map((stage) => h(Badge, { key: stage.id, color: stage.status === 'COMPLETED' ? C.success : stage.status === 'WAITING_REVIEW' ? C.label : C.muted, 'data-dsh-bots-qa-stage-status': stage.status }, pick(stage.name, projectLanguage)))),
+              (attempt?.tickets ?? []).map((ticket) => h(Btn, { key: ticket.ticketId, size: 'sm', kind: 'ghost', onClick: () => onOpenTicket?.(ticket.ticketId), 'data-dsh-bots-qa-ticket': ticket.ticketId }, t('qaOpenTask', { role: ticket.roleId }))),
+              latestRun.artifacts?.length
+                ? h('div', { 'data-dsh-bots-qa-artifacts': latestRun.runId, style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: TINY, color: C.muted } },
+                    h('strong', { style: { color: C.primary } }, t('qaRunArtifacts')),
+                    latestRun.artifacts.map((artifact) => h('div', { key: artifact.id, className: 'dshb-mono', 'data-dsh-bots-qa-artifact': artifact.id }, `${artifact.path} · ${String(artifact.requestedFormat).toUpperCase()} · ${artifact.qualityStatus}`)),
+                  )
+                : null,
+              waitingReview
+                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 9, background: C.layer2 } },
+                    h('div', { style: { fontSize: SMALL, fontWeight: 650 } }, t('qaReviewStagePrompt', { stage: pick(activeStage.name, projectLanguage) })),
+                    h(TextArea, { rows: 2, value: comment, onChange: (event) => setComment(event.target.value), placeholder: t('qaReviewCommentPlaceholder'), 'data-dsh-bots-qa-review-comment': true }),
+                    h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
+                      h('span', { style: { fontSize: TINY, fontWeight: 600, color: C.muted } }, t('qaReviewTargets')),
+                      (activeStage.roleIds ?? []).map((roleId) => {
+                        const role = latestRun.roles?.find((item) => item.id === roleId);
+                        return h('label', { key: roleId, style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: TINY, color: C.muted } },
+                          h('input', { type: 'checkbox', checked: reviewTargets.includes(roleId), onChange: (event) => setReviewTargets((current) => event.target.checked ? [...new Set([...current, roleId])] : current.filter((id) => id !== roleId)), 'data-dsh-bots-qa-review-target': roleId }),
+                          pick(role?.name, projectLanguage) || roleId,
+                        );
+                      }),
+                    ),
+                    h('div', { style: { display: 'flex', gap: 7, flexWrap: 'wrap' } },
+                      h(Btn, { size: 'sm', kind: 'primary', disabled: busy, onClick: () => void runAction({ action: 'review', projectId: project.id, runId: latestRun.runId, stageId: activeStage.id, decision: 'PASS', comment }), 'data-dsh-bots-qa-review-pass': true }, t('qaReviewPass')),
+                      h(Btn, { size: 'sm', kind: 'default', disabled: busy || reviewTargets.length === 0, onClick: () => void runAction({ action: 'review', projectId: project.id, runId: latestRun.runId, stageId: activeStage.id, decision: 'RETURN', comment, targets: reviewTargets }), 'data-dsh-bots-qa-review-return': true }, t('qaReviewReturn')),
+                    ),
+                  )
+                : null,
+            )
+          : null,
+        error ? h('div', { role: 'alert', style: { color: C.error, fontSize: TINY }, 'data-dsh-bots-qa-run-error': true }, error) : null,
+      );
+    }
     /** One card on the board: its reference and title, how far it got, who works on it, the latest word. It can be dragged to another column. */
     function BoardCard({ t, row, onOpen, onDrag }) {
       const latest = row.latest && typeof row.latest === 'object' && str(row.latest.preview).trim() ? row.latest : null;
@@ -3876,16 +4041,34 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
     /** The projects cards are filed under (Bots 0.12): list, add, change and remove them. */
     function ProjectsModal({ t, projects, env, toast, onClose, onChanged }) {
       const [editing, setEditing] = useState(null);
-      const [form, setForm] = useState({ name: '', key: '', dir: '', repo: '', brief: '' });
+      const [form, setForm] = useState({ name: '', key: '', dir: '', repo: '', brief: '', language: 'zh', defaultOutputFormat: 'markdown' });
       const [error, setError] = useState('');
       const [busy, setBusy] = useState(false);
       const [removing, setRemoving] = useState(null);
+      const [customDir, setCustomDir] = useState(false);
+      const dirRequest = useRef(0);
       const edit = (p) => {
         setEditing(p ?? {});
-        setForm({ name: p?.name ?? '', key: p?.key ?? '', dir: p?.dir ?? '', repo: p?.repo ?? '', brief: p?.brief ?? '' });
+        setCustomDir(Boolean(p?.dir));
+        dirRequest.current += 1;
+        setForm({ name: p?.name ?? '', key: p?.key ?? '', dir: p?.dir ?? '', repo: p?.repo ?? '', brief: p?.brief ?? '', language: p?.language === 'en' ? 'en' : 'zh', defaultOutputFormat: p?.defaultOutputFormat ?? 'markdown' });
         setError('');
       };
-      const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+      const set = (k) => (e) => {
+        const value = e.target.value;
+        setForm((current) => ({ ...current, [k]: value }));
+        if (k === 'dir') {
+          setCustomDir(true);
+          dirRequest.current += 1;
+        } else if ((k === 'name' || k === 'key') && !customDir) {
+          const name = k === 'name' ? value : form.name;
+          const key = k === 'key' ? value : form.key;
+          const request = ++dirRequest.current;
+          void postJson('projects/default-dir', { name, key }).then((result) => {
+            if (request === dirRequest.current && result?.ok && result.dir) setForm((current) => ({ ...current, dir: result.dir }));
+          });
+        }
+      };
       // The Host's folder dialog (Bots 0.16), as in adding skills from a folder; typing the path still works.
       const canPick = typeof env?.pickDirectory === 'function' && env.canPickDirectory?.() !== false;
       const pickDir = () => {
@@ -3894,7 +4077,11 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
           .then(() => env.pickDirectory())
           .then(
             (dir) => {
-              if (typeof dir === 'string' && dir !== '') setForm((f) => ({ ...f, dir }));
+              if (typeof dir === 'string' && dir !== '') {
+                setCustomDir(true);
+                dirRequest.current += 1;
+                setForm((f) => ({ ...f, dir }));
+              }
             },
             () => setError(t('pickFailed')),
           );
@@ -3938,6 +4125,21 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
                 { style: { display: 'flex', gap: 8 } },
                 h(Input, { value: form.dir, mono: true, placeholder: '~/code/app', 'data-dsh-bots-project-dir': true, onChange: set('dir') }),
                 canPick ? h(Btn, { icon: Icon.folder(13), onClick: pickDir, 'data-dsh-bots-project-pick': true }, t('chooseFolder')) : null,
+              ),
+            ),
+            h('div', { style: { display: 'flex', gap: 12, flexWrap: 'wrap' } },
+              h(Field, { label: t('projectLanguage'), style: { flex: '1 1 180px' } },
+                h('select', { className: 'dshb-input', value: form.language, onChange: set('language'), 'data-dsh-bots-project-language': true },
+                  h('option', { value: 'zh' }, t('projectLanguageZh')),
+                  h('option', { value: 'en' }, t('projectLanguageEn')),
+                ),
+              ),
+              h(Field, { label: t('projectOutputFormat'), style: { flex: '1 1 180px' } },
+                h('select', { className: 'dshb-input', value: form.defaultOutputFormat, onChange: set('defaultOutputFormat'), 'data-dsh-bots-project-output-format': true },
+                  h('option', { value: 'markdown' }, 'Markdown'),
+                  h('option', { value: 'csv' }, 'CSV'),
+                  h('option', { value: 'xlsx' }, 'Excel (.xlsx)'),
+                ),
               ),
             ),
             h(Field, { label: t('projectRepo'), hint: t('projectRepoHint') }, h(Input, { value: form.repo, mono: true, placeholder: t('projectRepoPlaceholder'), 'data-dsh-bots-project-repo': true, onChange: set('repo') })),
@@ -3995,7 +4197,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
      * Waiting for you, Done; dropped ones folded), filtered by project. File a card here or ask in the
      * chat; drag one to In progress to start it, or to Done to mark it done.
      */
-    function NeedsView({ t, bots = [], primaryId = null, env = null, toast = () => {}, onOpen, onTasks }) {
+    function NeedsView({ t, lang, bots = [], primaryId = null, env = null, toast, onOpen, onTasks, onOpenTicket, qaLibrary }) {
       const { data, failed, reload } = useJson('needs?limit=300', STATE_POLL_MS);
       const { data: pdata, reload: reloadProjects } = useJson('projects', STATE_POLL_MS * 6);
       const [doneShown, setDoneShown] = useState(DONE_PAGE);
@@ -4007,6 +4209,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       const [over, setOver] = useState(null);
       const [confirm, setConfirm] = useState(null);
       const projects = projectRows(pdata);
+      const selectedProject = projects.find((project) => project.id === filter) ?? null;
       const all = needRows(data);
       const unfiled = all.filter((r) => !r.ref).length;
       const items = all.filter((r) => !filter || (filter === 'none' ? !r.ref : r.projectId === filter));
@@ -4063,6 +4266,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
                 unfiled ? chip('none', t('noProject'), unfiled) : null,
               )
             : null,
+          selectedProject ? h(QAProjectWorkflow, { t, lang, project: selectedProject, library: qaLibrary, toast, onOpenTicket }) : null,
           week.length
             ? h(
                 'div',
@@ -7716,9 +7920,9 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       const [edit, setEdit] = useState(focus ? { model: focus, input: '', cacheRead: '', output: '', currency: 'USD' } : null);
       const [busy, setBusy] = useState(false);
       const [note, setNote] = useState('');
-      const save = (price) => {
+      const save = (price, model = edit?.model) => {
         setBusy(true);
-        postJson('prices', { model: edit?.model ?? price?.model, price: price === null ? null : { input: Number(edit.input), output: Number(edit.output), ...(edit.cacheRead !== '' ? { cacheRead: Number(edit.cacheRead) } : {}), currency: edit.currency } })
+        postJson('prices', { model: model ?? price?.model, price: price === null ? null : { input: Number(edit.input), output: Number(edit.output), ...(edit.cacheRead !== '' ? { cacheRead: Number(edit.cacheRead) } : {}), currency: edit.currency } })
           .then((r) => {
             if (r?.ok) {
               setEdit(null);
@@ -7755,7 +7959,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
                         'span',
                         { style: { display: 'inline-flex', gap: 8 } },
                         h('button', { type: 'button', className: 'dshb-link', style: { fontSize: TINY }, onClick: () => setEdit({ model: m.model, input: String(m.price?.input ?? ''), cacheRead: m.price?.cacheRead !== undefined ? String(m.price.cacheRead) : '', output: String(m.price?.output ?? ''), currency: m.price?.currency ?? 'USD' }) }, t('setPrice')),
-                        m.price?.source === 'user' ? h('button', { type: 'button', className: 'dshb-link', style: { fontSize: TINY, color: C.muted }, onClick: () => (setEdit({ model: m.model }), save(null)) }, t('usePriceList')) : null,
+                        m.price?.source === 'user' ? h('button', { type: 'button', className: 'dshb-link', style: { fontSize: TINY, color: C.muted }, onClick: () => save(null, m.model) }, t('usePriceList')) : null,
                       ),
                       true,
                     ),
@@ -8201,7 +8405,9 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
               void reload();
               void loadCatalog(true);
               void refreshState();
+              return true;
             } else toast(r?.reason || t('actionFailed'), 'error');
+            return false;
           })
           .finally(() => setBusy(''));
       };
@@ -8230,7 +8436,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
                       h('span', { style: { fontSize: TINY, color: C.muted } }, `${t('nModels', { n: e.models.length })} · ${e.keyConfigured ? t('keySet') : t('keyMissing')}`),
                     ),
                     confirm === e.route
-                      ? h('span', { style: { display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: TINY, color: C.muted } }, t('epRemoveConfirm'), h(Btn, { size: 'sm', kind: 'danger', disabled: busy !== '', onClick: () => act('models/custom/delete', { route: e.route }, t('epRemoved')).then(() => setConfirm(null)) }, t('remove')), h(Btn, { size: 'sm', kind: 'ghost', onClick: () => setConfirm(null) }, t('cancel')))
+                      ? h('span', { style: { display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: TINY, color: C.muted } }, t('epRemoveConfirm'), h(Btn, { size: 'sm', kind: 'danger', disabled: busy !== '', onClick: () => act('models/custom/delete', { route: e.route }, t('epRemoved')).then((deleted) => { if (deleted) setConfirm(null); }) }, t('remove')), h(Btn, { size: 'sm', kind: 'ghost', onClick: () => setConfirm(null) }, t('cancel')))
                       : h('span', { style: { display: 'inline-flex', gap: 6 } }, h(Btn, { size: 'sm', kind: 'ghost', icon: Icon.edit(12), onClick: () => setForm(e) }, t('edit')), h(Btn, { size: 'sm', kind: 'ghost', icon: Icon.trash(12), onClick: () => setConfirm(e.route), 'data-dsh-bots-endpoint-remove': e.route })),
                   ),
                 ),
@@ -8621,8 +8827,326 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       );
     }
 
+    /** A bilingual role mapped to Skills from the explicitly synchronized QA catalog. */
+    function QARoleEditor({ t, lang, library, onClose, onSaved, toast }) {
+      const [nameZh, setNameZh] = useState('');
+      const [nameEn, setNameEn] = useState('');
+      const [descriptionZh, setDescriptionZh] = useState('');
+      const [descriptionEn, setDescriptionEn] = useState('');
+      const [catalog, setCatalog] = useState(null);
+      const [query, setQuery] = useState('');
+      const [selected, setSelected] = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [syncing, setSyncing] = useState(false);
+      const [saving, setSaving] = useState(false);
+      useEffect(() => {
+        let active = true;
+        void readAllQASkills().then((value) => {
+          if (active) {
+            setCatalog(value);
+            setLoading(false);
+          }
+        });
+        return () => { active = false; };
+      }, []);
+      const groups = new Map();
+      for (const entry of catalog?.items ?? []) {
+        if (!groups.has(entry.skillId)) groups.set(entry.skillId, []);
+        groups.get(entry.skillId).push(entry);
+      }
+      const rows = [...groups.entries()].map(([skillId, variants]) => {
+        const preferred = variants.find((entry) => entry.language === lang) ?? variants[0];
+        return { skillId, variants, preferred };
+      }).filter(({ skillId, variants, preferred }) => [skillId, ...variants.map((item) => item.name), preferred.description].some((value) => String(value ?? '').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+      const sync = () => {
+        if (syncing) return;
+        setSyncing(true);
+        void postJson('qa/catalog', {}).then(async (result) => {
+          if (result?.status !== 'synced') {
+            toast(result?.reason || t('qaCatalogSyncFailed'), 'error');
+            return;
+          }
+          setCatalog(await readAllQASkills());
+        }).finally(() => setSyncing(false));
+      };
+      const save = () => {
+        if (!nameZh.trim() || !nameEn.trim() || selected.length === 0 || saving) return;
+        const taken = new Set([...(library?.rolePresets ?? []), ...(library?.roles ?? [])].map((role) => role.id));
+        const base = slugify(nameEn) || 'qa-role';
+        let id = base;
+        for (let suffix = 2; taken.has(id); suffix += 1) id = `${base.slice(0, 28)}-${suffix}`;
+        setSaving(true);
+        void postJson('qa/library', { action: 'save-role', role: {
+          id,
+          name: { zh: nameZh.trim(), en: nameEn.trim() },
+          description: { zh: descriptionZh.trim(), en: descriptionEn.trim() },
+          skillIds: selected,
+          version: '1.0.0',
+        } }).then((result) => {
+          if (result?.ok && result.role) {
+            onSaved(result.role);
+            toast(t('qaRoleSaved', { role: pick(result.role.name, lang) }));
+            onClose();
+          } else toast(result?.reason || t('saveFailed'), 'error');
+        }).finally(() => setSaving(false));
+      };
+      return h(
+        Modal,
+        {
+          title: t('qaNewRoleTitle'),
+          closeLabel: t('close'),
+          width: 720,
+          onClose,
+          footer: [
+            h(Btn, { key: 'cancel', onClick: onClose }, t('cancel')),
+            h(Btn, { key: 'save', kind: 'primary', disabled: saving || !nameZh.trim() || !nameEn.trim() || selected.length === 0, onClick: save, 'data-dsh-bots-qa-role-save': true }, saving ? t('saving') : t('qaSaveRole')),
+          ],
+        },
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 10 } },
+          h(Field, { label: t('qaRoleNameZh') }, h(Input, { value: nameZh, maxLength: 80, onChange: (event) => setNameZh(event.target.value), 'data-dsh-bots-qa-role-field': 'name-zh' })),
+          h(Field, { label: t('qaRoleNameEn') }, h(Input, { value: nameEn, maxLength: 80, onChange: (event) => setNameEn(event.target.value), 'data-dsh-bots-qa-role-field': 'name-en' })),
+          h(Field, { label: t('qaRoleDescriptionZh') }, h(TextArea, { rows: 2, value: descriptionZh, maxLength: 800, onChange: (event) => setDescriptionZh(event.target.value), 'data-dsh-bots-qa-role-field': 'description-zh' })),
+          h(Field, { label: t('qaRoleDescriptionEn') }, h(TextArea, { rows: 2, value: descriptionEn, maxLength: 800, onChange: (event) => setDescriptionEn(event.target.value), 'data-dsh-bots-qa-role-field': 'description-en' })),
+        ),
+        h(Field, { label: t('qaMappedSkills'), hint: t('qaCatalogLicense') },
+          loading
+            ? h('div', { style: { fontSize: SMALL, color: C.muted, padding: 10 } }, t('loading'))
+            : catalog?.status !== 'synced'
+              ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, border: `1px dashed ${C.border}`, borderRadius: 10, padding: 12, color: C.muted } },
+                  h('span', null, t('qaCatalogNotSynced')),
+                  h(Btn, { kind: 'primary', disabled: syncing, onClick: sync, 'data-dsh-bots-qa-sync': true }, syncing ? t('syncing') : t('qaSyncSkills')),
+                )
+              : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+                  h(SearchBox, { value: query, onChange: setQuery, placeholder: t('qaSearchSkills'), 'data-dsh-bots-qa-skill-search': true }),
+                  h('div', { style: { border: `1px solid ${C.border1}`, borderRadius: 10, maxHeight: 260, overflow: 'auto' } },
+                    rows.map(({ skillId, variants, preferred }) => h('label', { key: skillId, className: 'dshb-row', 'data-dsh-bots-qa-skill': skillId, style: { padding: '8px 10px', alignItems: 'flex-start', gap: 9 } },
+                      h('input', { type: 'checkbox', checked: selected.includes(skillId), onChange: () => setSelected((current) => current.includes(skillId) ? current.filter((item) => item !== skillId) : [...current, skillId]), style: { marginTop: 3, accentColor: 'var(--dsw-alias-brand-primary)' } }),
+                      h('span', { style: { flex: 1, minWidth: 0 } },
+                        h('span', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                          h('strong', null, preferred.name || skillId),
+                          h(Badge, { color: C.muted }, variants.map((item) => item.language.toUpperCase()).join(' / ')),
+                        ),
+                        h('span', { className: 'dshb-mono', style: { display: 'block', fontSize: TINY, color: C.faint, marginTop: 2 } }, skillId),
+                        preferred.description ? h('span', { style: { display: 'block', fontSize: TINY, color: C.muted, marginTop: 3 } }, preferred.description) : null,
+                      ),
+                    )),
+                  ),
+                  h('div', { style: { fontSize: TINY, color: C.faint } }, t('qaSkillsSelected', { n: selected.length })),
+                ),
+        ),
+      );
+    }
+
+    /** Assemble a team from the user's bilingual role library and a runnable workflow preview. */
+    function QATeamBuilder({ t, lang, library, id, toast, onClose, onSaved }) {
+      const existing = id ? (library?.teams ?? []).find((team) => team.id === id) : null;
+      const workflowChoices = [...(library?.workflowPresets ?? []), ...(library?.workflows ?? [])];
+      const initialWorkflow = workflowChoices.find((workflow) => workflow.id === existing?.workflowId) ?? workflowChoices.find((workflow) => workflow.id === 'sprint') ?? workflowChoices[0];
+      const [nameZh, setNameZh] = useState(() => existing?.name?.zh ?? '');
+      const [nameEn, setNameEn] = useState(() => existing?.name?.en ?? '');
+      const [descriptionZh, setDescriptionZh] = useState(() => existing?.description?.zh ?? '');
+      const [descriptionEn, setDescriptionEn] = useState(() => existing?.description?.en ?? '');
+      const [workflowId, setWorkflowId] = useState(() => initialWorkflow?.id ?? '');
+      const [stages, setStages] = useState(() => clone(initialWorkflow?.stages ?? []));
+      const [autoFlow, setAutoFlow] = useState(() => initialWorkflow?.autoFlowDefault !== false);
+      const [customReviewMode, setCustomReviewMode] = useState(() => (library?.workflows ?? []).some((workflow) => workflow.id === existing?.workflowId));
+      const [selectedRoleIds, setSelectedRoleIds] = useState(() => {
+        const required = new Set((initialWorkflow?.stages ?? []).flatMap((stage) => stage.roleIds ?? []));
+        return [...new Set([...(existing?.roleIds ?? []), ...required])];
+      });
+      const [extraRoles, setExtraRoles] = useState([]);
+      const [editingRole, setEditingRole] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const roles = [...(library?.rolePresets ?? []), ...(library?.roles ?? []), ...extraRoles].filter((role, index, all) => all.findIndex((item) => item.id === role.id) === index);
+      const availableRoleIds = new Set(roles.map((role) => role.id));
+      const selectedWorkflow = workflowChoices.find((workflow) => workflow.id === workflowId) ?? initialWorkflow;
+      const isPreset = (library?.workflowPresets ?? []).some((workflow) => workflow.id === workflowId);
+      const requiredRoleIds = new Set(stages.flatMap((stage) => stage.roleIds ?? []));
+      const stagesHaveRoles = stages.every((stage) => Array.isArray(stage.roleIds) && stage.roleIds.length > 0 && stage.roleIds.every((roleId) => availableRoleIds.has(roleId)));
+      const setWorkflow = (nextId) => {
+        const next = workflowChoices.find((workflow) => workflow.id === nextId);
+        if (!next) return;
+        setWorkflowId(nextId);
+        setStages(clone(next.stages ?? []));
+        setAutoFlow(next.autoFlowDefault !== false);
+        const needed = new Set((next.stages ?? []).flatMap((stage) => stage.roleIds ?? []));
+        setSelectedRoleIds((current) => [...new Set([...current, ...roles.map((role) => role.id).filter((roleId) => needed.has(roleId))])]);
+      };
+      const moveStage = (stageId, direction) => {
+        const ordered = [...stages].sort((a, b) => a.order - b.order);
+        const index = ordered.findIndex((stage) => stage.id === stageId);
+        const nextIndex = index + direction;
+        if (index < 0 || nextIndex < 0 || nextIndex >= ordered.length) return;
+        [ordered[index], ordered[nextIndex]] = [ordered[nextIndex], ordered[index]];
+        setStages(ordered.map((stage, order) => ({ ...stage, order: order + 1, dependsOn: order ? [ordered[order - 1].id] : [] })));
+      };
+      const toggleStageRole = (stageId, roleId) => {
+        const stage = stages.find((item) => item.id === stageId);
+        if (!stage) return;
+        const current = (stage.roleIds ?? []).filter((id) => availableRoleIds.has(id));
+        const assigned = current.includes(roleId);
+        if (assigned && current.length <= 1) return;
+        setStages((items) => items.map((item) => item.id !== stageId ? item : {
+          ...item,
+          roleIds: assigned ? current.filter((item) => item !== roleId) : [...current, roleId],
+        }));
+        if (!assigned) setSelectedRoleIds((items) => items.includes(roleId) ? items : [...items, roleId]);
+      };
+      const toggleAutoFlow = (enabled) => {
+        setAutoFlow(enabled);
+        if (isPreset && !customReviewMode) setStages((current) => current.map((stage) => ({ ...stage, manualReviewRequired: !enabled })));
+      };
+      const toggleCustomReviewMode = () => {
+        if (!customReviewMode) setCustomReviewMode(true);
+        else {
+          setCustomReviewMode(false);
+          setAutoFlow(true);
+          if (isPreset) setStages((current) => current.map((stage) => ({ ...stage, manualReviewRequired: false })));
+        }
+      };
+      const save = async () => {
+        if (busy || !library || !nameZh.trim() || !nameEn.trim() || selectedRoleIds.length === 0 || !selectedWorkflow) return;
+        const baseTeamId = `team-${slugify(nameEn) || rid('qa')}`;
+        let teamId = existing?.id ?? baseTeamId;
+        const takenTeamIds = new Set((library.teams ?? []).map((team) => team.id));
+        for (let suffix = 2; !existing && takenTeamIds.has(teamId); suffix += 1) teamId = `${baseTeamId}-${suffix}`;
+        const canEditWorkflow = (library.workflows ?? []).some((workflow) => workflow.id === existing?.workflowId);
+        const baseFlowId = `${teamId}-flow`;
+        let flowId = canEditWorkflow ? existing.workflowId : baseFlowId;
+        const takenFlowIds = new Set((library.workflows ?? []).map((workflow) => workflow.id));
+        for (let suffix = 2; !canEditWorkflow && takenFlowIds.has(flowId); suffix += 1) flowId = `${baseFlowId}-${suffix}`;
+        const sourcePresetId = isPreset ? workflowId : selectedWorkflow.source?.kind === 'preset-copy' ? selectedWorkflow.source.presetId : '';
+        const workflow = {
+          id: flowId,
+          version: canEditWorkflow ? selectedWorkflow.version : '1.0.0',
+          name: { en: `${nameEn.trim()} workflow`, zh: `${nameZh.trim()}流程` },
+          description: { en: descriptionEn.trim(), zh: descriptionZh.trim() },
+          ...(sourcePresetId ? { source: { kind: 'preset-copy', presetId: sourcePresetId } } : {}),
+          stages: [...stages].sort((a, b) => a.order - b.order).map((stage) => ({ ...stage, manualReviewRequired: isPreset && !customReviewMode ? !autoFlow : Boolean(stage.manualReviewRequired) })),
+        };
+        const team = {
+          ...(existing ?? {}),
+          id: teamId,
+          name: { zh: nameZh.trim(), en: nameEn.trim() },
+          description: { zh: descriptionZh.trim(), en: descriptionEn.trim() },
+          roleIds: roles.map((role) => role.id).filter((roleId) => selectedRoleIds.includes(roleId)),
+          workflowId: flowId,
+        };
+        setBusy(true);
+        try {
+          const savedWorkflow = await postJson('qa/library', { action: 'save-workflow', workflow });
+          if (!savedWorkflow?.ok) throw new Error(savedWorkflow?.reason || t('saveFailed'));
+          const savedTeam = await postJson('qa/library', { action: 'save-team', team });
+          if (!savedTeam?.ok || !savedTeam.team) throw new Error(savedTeam?.reason || t('saveFailed'));
+          toast(t('qaTeamSaved', { team: pick(savedTeam.team.name, lang) }));
+          onSaved(savedTeam.team);
+          onClose();
+        } catch (error) {
+          toast(error?.message || t('saveFailed'), 'error');
+        } finally {
+          setBusy(false);
+        }
+      };
+      if (editingRole) return h(QARoleEditor, { t, lang, library: { ...library, roles: [...(library?.roles ?? []), ...extraRoles] }, toast, onClose: () => setEditingRole(false), onSaved: (role) => { setExtraRoles((current) => [...current.filter((item) => item.id !== role.id), role]); setSelectedRoleIds((current) => [...new Set([...current, role.id])]); void loadOnce('qaLibrary', 'qa/library', true); } });
+      return h(
+        Modal,
+        {
+          title: existing ? t('qaEditTeamTitle') : t('qaBuildTeamTitle'),
+          closeLabel: t('close'),
+          width: 780,
+          onClose,
+          footer: [
+            h(Btn, { key: 'cancel', onClick: onClose }, t('cancel')),
+            h(Btn, { key: 'save', kind: 'primary', disabled: busy || !library || !nameZh.trim() || !nameEn.trim() || selectedRoleIds.length === 0 || !selectedWorkflow || !stagesHaveRoles, onClick: save, 'data-dsh-bots-qa-save': true }, busy ? t('saving') : t('qaSaveTeamDraft')),
+          ],
+        },
+        !library
+          ? h('div', { style: { color: C.muted, padding: 18, textAlign: 'center' } }, t('loading'))
+          : h('div', { 'data-dsh-bots-qa-builder': true, style: { display: 'flex', flexDirection: 'column', gap: 18 } },
+              h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 10 } },
+                h(Field, { label: t('qaTeamNameZh') }, h(Input, { value: nameZh, maxLength: 60, onChange: (event) => setNameZh(event.target.value), 'data-dsh-bots-qa-field': 'name-zh' })),
+                h(Field, { label: t('qaTeamNameEn') }, h(Input, { value: nameEn, maxLength: 60, onChange: (event) => setNameEn(event.target.value), 'data-dsh-bots-qa-field': 'name-en' })),
+                h(Field, { label: t('qaTeamDescriptionZh') }, h(TextArea, { rows: 2, value: descriptionZh, maxLength: 1200, onChange: (event) => setDescriptionZh(event.target.value), 'data-dsh-bots-qa-field': 'description-zh' })),
+                h(Field, { label: t('qaTeamDescriptionEn') }, h(TextArea, { rows: 2, value: descriptionEn, maxLength: 1200, onChange: (event) => setDescriptionEn(event.target.value), 'data-dsh-bots-qa-field': 'description-en' })),
+              ),
+              h(Section, { title: t('qaChooseRoles'), hint: t('qaChooseRolesHint'), right: h(Btn, { size: 'sm', icon: Icon.plus(12), onClick: () => setEditingRole(true), 'data-dsh-bots-qa-new-role': true }, t('qaNewRole')) },
+                h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px,1fr))', gap: 8 } }, roles.map((role) => {
+                  const checked = selectedRoleIds.includes(role.id);
+                  const required = requiredRoleIds.has(role.id);
+                  return h('label', { key: role.id, className: 'dshb-appcard', 'data-dsh-bots-qa-role-card': role.id, style: { display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 10, cursor: required ? 'default' : 'pointer', borderColor: checked ? tint(C.label, 35) : C.border1 } },
+                    h('input', { type: 'checkbox', checked, disabled: required, title: required ? t('qaRoleRequiredByWorkflow') : '', onChange: () => setSelectedRoleIds((current) => checked ? current.filter((item) => item !== role.id) : [...current, role.id]), 'data-dsh-bots-qa-role': role.id, style: { marginTop: 3, accentColor: 'var(--dsw-alias-brand-primary)' } }),
+                    h('span', { style: { flex: 1, minWidth: 0 } },
+                      h('span', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 } }, h('strong', null, pick(role.name, lang)), h(Badge, { color: C.muted }, t('qaSkillCount', { n: role.skillIds?.length ?? 0 }))),
+                      h('span', { style: { display: 'block', fontSize: TINY, color: C.muted, marginTop: 4, lineHeight: 1.45 } }, pick(role.description, lang)),
+                    ),
+                  );
+                })),
+              ),
+              h(Section, { title: t('qaWorkflowSetup'), hint: t('qaWorkflowPreviewHint') },
+                h(Field, { label: t('qaWorkflow') }, h('select', { className: 'dshb-input', value: workflowId, onChange: (event) => setWorkflow(event.target.value), 'data-dsh-bots-qa-workflow': true }, workflowChoices.map((workflow) => h('option', { key: workflow.id, value: workflow.id }, pick(workflow.name, lang))))),
+                h('div', { style: { fontSize: TINY, color: C.muted, lineHeight: 1.5, marginBottom: 6 } }, t('qaStageRoleHint')),
+                isPreset && !customReviewMode
+                  ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 12px', borderRadius: 10, border: `1px solid ${C.border1}`, background: C.base } },
+                      h('span', null, h('strong', { style: { display: 'block', fontSize: SMALL } }, t('qaAutoFlow')), h('span', { style: { display: 'block', fontSize: TINY, color: C.muted, marginTop: 3 } }, t('qaAutoFlowHint'))),
+                      h(Switch, { on: autoFlow, onChange: toggleAutoFlow, title: t('qaAutoFlow'), 'data-dsh-bots-qa-auto-flow': true }),
+                    )
+                  : null,
+                isPreset ? h(Btn, { kind: 'ghost', size: 'sm', onClick: toggleCustomReviewMode, 'data-dsh-bots-qa-custom-reviews': true }, customReviewMode ? t('qaUsePresetReviews') : t('qaCustomizeReviews')) : null,
+                h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 }, 'data-dsh-bots-qa-stages': true }, [...stages].sort((a, b) => a.order - b.order).map((stage, index, ordered) => h('div', { key: stage.id, className: 'dshb-appcard', 'data-dsh-bots-qa-stage': stage.id, style: { display: 'flex', flexDirection: 'column', gap: 7, padding: '8px 10px' } },
+                  h('div', { style: { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10 } },
+                    h('span', { style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 8, background: tint(C.label, 12), color: C.label, fontSize: SMALL, fontWeight: 700, flex: 'none' } }, index + 1),
+                    h('span', { style: { flex: 1, minWidth: 0 } },
+                      h('strong', { style: { display: 'block', fontSize: SMALL } }, t(`qaStage_${stage.id}`) || stage.id),
+                      h('span', { style: { display: 'block', fontSize: TINY, color: C.muted, marginTop: 2 } }, (stage.roleIds ?? []).map((roleId) => pick(roles.find((role) => role.id === roleId)?.name, lang) || roleId).join(' · ')),
+                    ),
+                    h(Btn, { kind: 'ghost', size: 'sm', title: t('qaMoveUp'), disabled: index === 0, onClick: () => moveStage(stage.id, -1), 'data-dsh-bots-qa-stage-move': `up:${stage.id}` }, '↑'),
+                    h(Btn, { kind: 'ghost', size: 'sm', title: t('qaMoveDown'), disabled: index === ordered.length - 1, onClick: () => moveStage(stage.id, 1), 'data-dsh-bots-qa-stage-move': `down:${stage.id}` }, '↓'),
+                    isPreset && !customReviewMode
+                      ? h(Badge, { color: autoFlow ? C.ok : C.warn }, autoFlow ? t('qaReviewNotRequired') : t('qaReviewRequired'))
+                      : h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: TINY, color: C.muted, whiteSpace: 'nowrap' } }, h(Switch, { on: Boolean(stage.manualReviewRequired), onChange: (value) => setStages((current) => current.map((item) => item.id === stage.id ? { ...item, manualReviewRequired: value } : item)), title: t('qaReviewRequired'), 'data-dsh-bots-qa-review-toggle': stage.id }), t('qaReviewRequired')),
+                  ),
+                  h('details', { 'data-dsh-bots-qa-stage-role-editor': stage.id, style: { borderTop: `1px solid ${C.border1}`, paddingTop: 5 } },
+                    h('summary', { style: { cursor: 'pointer', color: C.muted, fontSize: TINY } }, `${t('qaStageRoles')}: ${(stage.roleIds ?? []).map((roleId) => pick(roles.find((role) => role.id === roleId)?.name, lang) || roleId).join(' · ')}`),
+                    h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 12px', padding: '8px 2px 2px' } }, roles.map((role) => h('label', { key: role.id, style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: TINY, color: C.muted } },
+                      h('input', { type: 'checkbox', checked: (stage.roleIds ?? []).includes(role.id), onChange: () => toggleStageRole(stage.id, role.id), 'data-dsh-bots-qa-stage-role': `${stage.id}:${role.id}`, style: { accentColor: 'var(--dsw-alias-brand-primary)' } }),
+                      pick(role.name, lang),
+                    ))),
+                  ),
+                ))),
+              ),
+              h('div', { style: { padding: 10, border: `1px solid ${C.border1}`, borderRadius: 9, color: C.faint, fontSize: TINY, lineHeight: 1.5 } }, t('qaCatalogLicense')),
+            ),
+      );
+    }
+
+    function QATeamsSection({ t, lang, library, onBuild, onEdit, onHire, hiring }) {
+      const roles = [...(library?.rolePresets ?? []), ...(library?.roles ?? [])];
+      const workflows = [...(library?.workflowPresets ?? []), ...(library?.workflows ?? [])];
+      const teams = library?.teams ?? [];
+      return h(
+        Section,
+        { title: t('qaTeamLibrary'), hint: t('qaTeamLibraryHint'), right: h(Btn, { size: 'sm', kind: 'primary', icon: Icon.plus(12), onClick: () => onBuild(), 'data-dsh-bots-qa-build': true }, t('qaBuildTeam')) },
+        teams.length === 0
+          ? h('div', { style: { padding: '8px 2px 12px', color: C.faint, fontSize: SMALL } }, t('qaNoSavedTeams'))
+          : h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 10 } }, teams.map((team) => {
+              const selectedRoles = (team.roleIds ?? []).map((roleId) => roles.find((role) => role.id === roleId)).filter(Boolean);
+              const workflow = workflows.find((item) => item.id === team.workflowId);
+              return h('div', { key: team.id, className: 'dshb-appcard', 'data-dsh-bots-qa-team': team.id, style: { display: 'flex', flexDirection: 'column', gap: 8, borderLeft: `3px solid ${C.label}` } },
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } }, h('strong', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, pick(team.name, lang)), workflow ? h(Badge, { color: C.muted }, pick(workflow.name, lang)) : null),
+                team.description && pick(team.description, lang) ? h('div', { style: { fontSize: SMALL, color: C.muted } }, pick(team.description, lang)) : null,
+                h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5 } }, selectedRoles.map((role) => h(Badge, { key: role.id, color: C.muted }, pick(role.name, lang)))),
+                h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 'auto' } },
+                  h(Btn, { kind: 'ghost', size: 'sm', onClick: () => onEdit(team.id), 'data-dsh-bots-qa-team-edit': team.id }, t('editTeam')),
+                  h(Btn, { kind: 'primary', size: 'sm', disabled: hiring === team.id || selectedRoles.length === 0, onClick: () => onHire(team), 'data-dsh-bots-qa-team-hire': team.id }, hiring === team.id ? t('hiring') : team.hostTeamId ? t('qaUpdateTeam') : t('hireTeam')),
+                ),
+              );
+            }),
+            ),
+      );
+    }
+
     /** The four teams as cards; `hero` adds the big welcome above them. Not in the hero: your teams first (Bots 0.17). */
-    function TeamsGallery({ t, lang, teams, onHire, onDetail, hero, onBlank, busy, onNewTeam, onEditTeam }) {
+    function TeamsGallery({ t, lang, teams, onHire, onDetail, hero, onBlank, busy, onNewTeam, onEditTeam, qaLibrary, onBuildQATeam, onEditQATeam, onHireQATeam, qaHiring }) {
       return h(
         'div',
         { className: 'dshb-scroll', 'data-dsh-bots-teams': hero ? 'hero' : 'list', style: { flex: 1, padding: hero ? '40px 32px 32px' : '22px 28px 28px' } },
@@ -8642,6 +9166,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
                 { style: { display: 'flex', alignItems: 'flex-end', gap: 12 } },
                 h('div', { style: { flex: 1 } }, h('div', { style: { fontWeight: 700, fontSize: 18 } }, t('teamTemplates')), h('div', { style: { fontSize: SMALL, color: C.muted, marginTop: 3 } }, t('teamTemplatesSub'))),
               ),
+          h(QATeamsSection, { t, lang, library: qaLibrary, onBuild: onBuildQATeam, onEdit: onEditQATeam, onHire: onHireQATeam, hiring: qaHiring }),
           !hero && onEditTeam ? h(YourTeams, { t, lang, onNewTeam, onEditTeam }) : null,
           teams === null
             ? h('div', { style: { padding: 24, color: C.faint, fontSize: SMALL, textAlign: 'center' } }, t('loading'))
@@ -8974,10 +9499,11 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
 
     function BotsPanel(props) {
       const t = typeof props.t === 'function' ? props.t : fallbackT;
-      const env = props.env ?? nullEnv;
+      const env = props.env;
       const s = useStore();
       const catalog = useCatalog();
       const teams = useLoaded('teams', 'teams');
+      const qaLibrary = useLoaded('qaLibrary', 'qa/library');
       const lang = langOf(t);
       const [selected, setSelected] = useState(null);
       const [view, setView] = useState(null); // null = teams hero when the roster is (nearly) empty, else the bot
@@ -8986,6 +9512,8 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       const [detail, setDetail] = useState(null); // a team shown in the detail modal
       const [hire, setHire] = useState(null); // {team, phase: confirm|start|busy|done|error, primary, result?}
       const [teamEdit, setTeamEdit] = useState(null); // {id} a team whose name, description and colour are edited; {} a new one (Bots 0.17)
+      const [qaTeamBuilder, setQATeamBuilder] = useState(null); // a saved QA role/workflow blueprint, not an auto-hire
+      const [qaHiring, setQAHiring] = useState('');
       const [settings, setSettings] = useState(false);
       const [ticketId, setTicketId] = useState(null); // the task shown in the Tasks view
       const [needId, setNeedId] = useState(null); // the request shown in the Requests view
@@ -9022,6 +9550,17 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
         const real = bots.filter((b) => !(b.role === 'primary' && bots.length === 1 && !b.team && (b.skills ?? []).length === 0));
         setHire({ team, phase: real.length === 0 || fromDetail ? 'start' : 'confirm' });
       };
+      const hireQATeamBlueprint = (team) => {
+        if (!team?.id || qaHiring) return;
+        setQAHiring(team.id);
+        void postJson('qa/teams/hire', { id: team.id, lang }).then((result) => {
+          if (result?.ok) {
+            showToast(t('qaTeamHired', { team: pick(team.name, lang) }));
+            void refreshState();
+            void loadOnce('qaLibrary', 'qa/library', true);
+          } else showToast(result?.reason || t('hireFailed'), 'error');
+        }).finally(() => setQAHiring(''));
+      };
       const openBotTab = (id, tabId) => {
         setSelected(id);
         setView('bot');
@@ -9045,7 +9584,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
         };
         main = needId
           ? h(NeedDetail, { key: needId, t, id: needId, bots, primaryId, toast: showToast, onBack: () => setNeedId(null), onOpenTask: toTask })
-          : h(NeedsView, { t, bots, primaryId, env: env2, toast: showToast, onOpen: setNeedId, onTasks: () => toTask(null) });
+          : h(NeedsView, { t, lang, bots, primaryId, env: env2, toast: showToast, onOpen: setNeedId, onTasks: () => toTask(null), onOpenTicket: toTask, qaLibrary });
       } else if (shownView === 'tasks') {
         main = ticketId ? h(TicketDetail, { key: ticketId, t, id: ticketId, env: env2, toast: showToast, onBack: () => setTicketId(null) }) : h(TasksView, { t, bots, focusBot: tasksBot, onOpen: setTicketId });
       } else if (shownView === 'activity') {
@@ -9055,7 +9594,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       } else if (shownView === 'memory') {
         main = h(TeamMemoryView, { t, toast: showToast, onSettings: () => setSettings(true) });
       } else if (shownView === 'hero' || shownView === 'teams' || !current) {
-        main = h(TeamsGallery, { t, lang, teams, hero: shownView !== 'teams', onHire: (team) => startHire(team), onDetail: (team) => setDetail(team), onBlank: () => setCreating(true), busy: Boolean(hire), onNewTeam: () => setTeamEdit({}), onEditTeam: (id) => setTeamEdit({ id }) });
+        main = h(TeamsGallery, { t, lang, teams, hero: shownView !== 'teams', onHire: (team) => startHire(team), onDetail: (team) => setDetail(team), onBlank: () => setCreating(true), busy: Boolean(hire), onNewTeam: () => setTeamEdit({}), onEditTeam: (id) => setTeamEdit({ id }), qaLibrary, onBuildQATeam: () => setQATeamBuilder({}), onEditQATeam: (id) => setQATeamBuilder({ id }), onHireQATeam: hireQATeamBlueprint, qaHiring });
       } else {
         main = h(BotDetail, { t, bot: current, primaryId, env: env2, toast: showToast, catalog, tab, setTab, onDeleted: () => setSelected(null), onSettings: () => setSettings(true) });
       }
@@ -9157,11 +9696,10 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
         hire ? h(HireModal, { t, lang, hire, setHire, toast: showToast, catalog, onDone: openBotTab, onOpenBot: openBotTab }) : null,
         settings ? h(SettingsModal, { t, catalog, toast: showToast, onClose: () => setSettings(false) }) : null,
         teamEdit ? h(TeamEditModal, { key: teamEdit.id ?? 'new', t, lang, id: teamEdit.id ?? '', toast: showToast, onClose: () => setTeamEdit(null) }) : null,
+        qaTeamBuilder ? h(QATeamBuilder, { key: qaTeamBuilder.id ?? 'new', t, lang, library: qaLibrary, id: qaTeamBuilder.id ?? '', toast: showToast, onClose: () => setQATeamBuilder(null), onSaved: () => { void loadOnce('qaLibrary', 'qa/library', true); } }) : null,
         h(Toast, { toast }),
       );
     }
-    const nullEnv = { canOpen: () => false, openBot: () => false, openSession: () => false, openPanel: () => false };
-
     // --- tool views in the conversation -----------------------------------------------------
 
     function parseArgs(block) {
@@ -9435,7 +9973,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
     const DICTIONARY = {
       en: {
         lang: 'en',
-        title: 'Bots',
+        title: 'DSH-QA Team',
         newBot: 'New bot',
         search: 'Search bots',
         noMatch: 'No bot matches.',
@@ -9471,6 +10009,101 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
         teamOwn: 'Your own',
         teamFromTemplate: 'Template: {name}',
         teamBotCount: '{n} bots',
+        qaTeamLibrary: 'QA team library',
+        qaTeamLibraryHint: 'Build reusable QA teams from bilingual roles and a workflow. Bots are hired only when you ask.',
+        qaBuildTeam: 'Build a QA team',
+        qaBuildTeamTitle: 'Build a QA team',
+        qaEditTeamTitle: 'Edit QA team',
+        qaNoSavedTeams: 'No saved QA teams yet. Choose roles and a workflow to create a reusable team draft.',
+        qaTeamNameZh: 'Team name · Chinese',
+        qaTeamNameEn: 'Team name · English',
+        qaTeamDescriptionZh: 'Description · Chinese',
+        qaTeamDescriptionEn: 'Description · English',
+        qaChooseRoles: 'Choose roles',
+        qaChooseRolesHint: 'Select who belongs to this team, then assign available roles to workflow steps below.',
+        qaStageRoleHint: 'Every step needs at least one role. Assigning a role also adds that person to the team.',
+        qaStageRoles: 'Assigned roles',
+        qaRoleRequiredByWorkflow: 'This role is assigned to a workflow step.',
+        qaNewRole: 'Add role',
+        qaNewRoleTitle: 'Add a QA role',
+        qaRoleNameZh: 'Role name · Chinese',
+        qaRoleNameEn: 'Role name · English',
+        qaRoleDescriptionZh: 'Role description · Chinese',
+        qaRoleDescriptionEn: 'Role description · English',
+        qaMappedSkills: 'Mapped Skills',
+        qaCatalogLicense: 'Skills preview · awesome-qa-skills is licensed under PolyForm Noncommercial 1.0.0. Skills are imported only when you explicitly hire this team.',
+        qaCatalogNotSynced: 'Sync the pinned Skill catalog before creating a role. This reads Skill metadata and does not install Skill files.',
+        qaCatalogSyncFailed: 'The Skill catalog could not be synced.',
+        qaSyncSkills: 'Sync Skills',
+        syncing: 'Syncing…',
+        qaSearchSkills: 'Search Skills',
+        qaSkillsSelected: '{n} Skills selected',
+        qaRoleSaved: 'Saved role {role}.',
+        qaSaveRole: 'Save role',
+        qaSkillCount: '{n} Skills',
+        qaWorkflowSetup: 'Workflow and review',
+        qaWorkflowPreviewHint: 'Preview includes requirements analysis, test design, case review and final delivery. Test execution is not included.',
+        qaWorkflow: 'Workflow',
+        qaProjectWorkflowTitle: 'QA workflow',
+        qaProjectWorkflowHint: 'Choose a saved workflow. Eligible project files are read when the run starts; each step remains a Bot task on this board.',
+        qaProjectScanSummary: '{readable} readable files · {delegated} files for Skills · {skipped} excluded',
+        qaProjectScanFiles: 'Review {n} discovered file paths',
+        qaProjectFilesReadable: 'Readable by the workflow',
+        qaProjectFilesDelegated: 'Read by an authorized Skill',
+        qaProjectFilesSkipped: 'Excluded from this run',
+        qaProjectScanFailed: 'Could not scan the project folder.',
+        qaProjectFolderRequired: 'Set a project folder before starting a QA run.',
+        qaRunStart: 'Start QA run',
+        qaRunStarted: 'QA run started.',
+        qaRunApproved: 'Review approved; the workflow continued.',
+        qaRunReturned: 'Sent the step back for revision.',
+        qaRunActionFailed: 'Could not update the QA run.',
+        qaReadinessBlocked: 'Prepare these prerequisites before starting:',
+        qaReadinessRefresh: 'Check again',
+        qaReadinessWarnings: 'Notes:',
+        qaWarningLanguageFallback: 'The {requested} Skill is missing; continuing with the available version(s): {available}.',
+        qaWarningSkillVersion: 'The imported Skill version differs from the catalog version.',
+        qaWarningWorkflowPreview: 'This preset workflow has not been validated in a real QA run.',
+        qaWarningGeneral: 'Review this readiness warning before starting.',
+        qaReadyBot: 'Hire and assign a Bot to this role',
+        qaReadySkill: 'Sync the catalog and import the mapped Skill',
+        qaReadyFormat: 'The Host cannot create and validate this output format',
+        qaReadyRole: 'Add this role to your QA library',
+        qaReadyWorkflow: 'Choose a valid workflow',
+        qaRunStatus_idle: 'Not started',
+        qaRunStatus_ready: 'Ready',
+        qaRunStatus_running: 'In progress',
+        qaRunStatus_waiting_review: 'Waiting for review',
+        qaRunStatus_blocked: 'Blocked',
+        qaRunStatus_failed: 'Failed',
+        qaRunStatus_paused: 'Paused',
+        qaRunStatus_canceled: 'Canceled',
+        qaRunStatus_completed: 'Completed',
+        qaRunReports: '{n} role reports',
+        qaRunArtifacts: 'Generated files',
+        qaOpenTask: 'Open {role} task',
+        qaReviewStagePrompt: 'Review: {stage}',
+        qaReviewCommentPlaceholder: 'Review note or requested changes (optional)',
+        qaReviewTargets: 'Roles to send back',
+        qaReviewPass: 'Approve and continue',
+        qaReviewReturn: 'Return for revision',
+        qaAutoFlow: 'Automatic flow',
+        qaAutoFlowHint: 'On: continue through the preset steps. Off: pause after every step for your review.',
+        qaCustomizeReviews: 'Customize step reviews',
+        qaUsePresetReviews: 'Use preset review setting',
+        qaMoveUp: 'Move up',
+        qaMoveDown: 'Move down',
+        qaReviewNotRequired: 'Auto',
+        qaReviewRequired: 'Human review',
+        'qaStage_requirement-analysis': 'Requirements analysis',
+        'qaStage_test-strategy': 'Test strategy and plan',
+        'qaStage_test-cases': 'Test cases',
+        'qaStage_ai-case-review': 'AI test case review',
+        'qaStage_final-delivery': 'Final delivery',
+        qaSaveTeamDraft: 'Save team draft',
+        qaTeamSaved: 'Saved QA team {team}.',
+        qaTeamHired: 'Hired the QA team {team}.',
+        qaUpdateTeam: 'Update team',
         teamFieldHint: 'The team it works in. In a team with a lead, the dispatcher hands its work to the lead, which brings this bot in.',
         noTeam: 'No team',
         teamLeadHint: 'Leads its team: the dispatcher hands the team\'s work to it',
@@ -10244,8 +10877,12 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
         projectKeyAuto: 'From the name',
         projectKeyHint: 'Cards are numbered with it: OPC-1, OPC-2… 2–6 capital letters or digits.',
         projectDir: 'Folder',
-        projectDirHint: 'Its tasks work in this folder (Harness adds it as a workspace). Leave it empty for the Bots workspace.',
+        projectDirHint: 'Defaults to a project-key folder under Documents/DSH-QA-Team. It is created with the project; choose another path if you prefer.',
         projectNoDir: 'No folder: its tasks work in the Bots workspace',
+        projectLanguage: 'Language for new documents',
+        projectLanguageZh: 'Chinese (default)',
+        projectLanguageEn: 'English',
+        projectOutputFormat: 'Default output format',
         projectBrief: 'Brief',
         projectBriefHint: 'Every task of the project reads it: goals, conventions, links.',
         projectBriefPlaceholder: 'What this project is, and how work on it is done',
@@ -10539,7 +11176,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       },
       zh: {
         lang: 'zh',
-        title: 'Bots',
+        title: 'DSH-QA 团队',
         newBot: '新建 Bot',
         search: '搜索 Bot',
         noMatch: '没有匹配的 Bot。',
@@ -10575,6 +11212,101 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
         teamOwn: '自建',
         teamFromTemplate: '模板：{name}',
         teamBotCount: '{n} 个 bot',
+        qaTeamLibrary: 'QA 团队库',
+        qaTeamLibraryHint: '用双语岗位和流程组装可复用的 QA 团队。只有你明确雇佣时才会创建 Bot。',
+        qaBuildTeam: '组建 QA 团队',
+        qaBuildTeamTitle: '组建 QA 团队',
+        qaEditTeamTitle: '编辑 QA 团队',
+        qaNoSavedTeams: '还没有自制 QA 团队。选择岗位和流程，先保存为可复用的团队草稿。',
+        qaTeamNameZh: '团队名称 · 中文',
+        qaTeamNameEn: '团队名称 · 英文',
+        qaTeamDescriptionZh: '团队简介 · 中文',
+        qaTeamDescriptionEn: '团队简介 · 英文',
+        qaChooseRoles: '选择岗位',
+        qaChooseRolesHint: '先选择团队成员，再在下面把岗位分配到对应流程步骤。',
+        qaStageRoleHint: '每个步骤至少需要一个岗位。分配岗位时会自动把它加入团队。',
+        qaStageRoles: '负责岗位',
+        qaRoleRequiredByWorkflow: '此岗位正在负责一个流程步骤。',
+        qaNewRole: '新增岗位',
+        qaNewRoleTitle: '新增 QA 岗位',
+        qaRoleNameZh: '岗位名称 · 中文',
+        qaRoleNameEn: '岗位名称 · 英文',
+        qaRoleDescriptionZh: '岗位简介 · 中文',
+        qaRoleDescriptionEn: '岗位简介 · 英文',
+        qaMappedSkills: '映射 Skills',
+        qaCatalogLicense: 'Skills 预览 · awesome-qa-skills 使用 PolyForm Noncommercial 1.0.0 许可。只有你明确雇佣团队时才会导入 Skill 文件。',
+        qaCatalogNotSynced: '新增岗位前需要同步固定版本的 Skill 目录。这里只读取 Skill 元数据，不会安装 Skill 文件。',
+        qaCatalogSyncFailed: 'Skill 目录同步失败。',
+        qaSyncSkills: '同步 Skills',
+        syncing: '同步中…',
+        qaSearchSkills: '搜索 Skills',
+        qaSkillsSelected: '已选择 {n} 个 Skill',
+        qaRoleSaved: '已保存岗位「{role}」。',
+        qaSaveRole: '保存岗位',
+        qaSkillCount: '{n} 个 Skill',
+        qaWorkflowSetup: '流程与 Review',
+        qaWorkflowPreviewHint: '预览包含需求分析、测试设计、用例评审和最终交付；不展示测试执行阶段。',
+        qaWorkflow: '工作流',
+        qaProjectWorkflowTitle: 'QA 流程',
+        qaProjectWorkflowHint: '选择已保存的流程。启动后会读取项目资料；每一步仍作为 Bot 任务显示在这个看板里。',
+        qaProjectScanSummary: '可读 {readable} 个文件 · 交给 Skill 处理 {delegated} 个 · 排除 {skipped} 个',
+        qaProjectScanFiles: '查看扫描到的 {n} 个文件路径',
+        qaProjectFilesReadable: '流程可读取',
+        qaProjectFilesDelegated: '由授权 Skill 读取',
+        qaProjectFilesSkipped: '本次流程已排除',
+        qaProjectScanFailed: '无法扫描项目目录。',
+        qaProjectFolderRequired: '请先为项目设置目录，再开始 QA 流程。',
+        qaRunStart: '开始 QA 流程',
+        qaRunStarted: 'QA 流程已开始。',
+        qaRunApproved: 'Review 已通过，流程继续。',
+        qaRunReturned: '已将这一步退回修改。',
+        qaRunActionFailed: '更新 QA 流程失败。',
+        qaReadinessBlocked: '开始前需要补齐：',
+        qaReadinessRefresh: '重新检查',
+        qaReadinessWarnings: '注意事项：',
+        qaWarningLanguageFallback: '缺少{requested}版 Skill，继续使用可用版本：{available}。',
+        qaWarningSkillVersion: '当前导入的 Skill 版本与目录版本不同。',
+        qaWarningWorkflowPreview: '此预置流程尚未经过真实 QA 流程验证。',
+        qaWarningGeneral: '开始前请检查此项就绪警告。',
+        qaReadyBot: '雇佣并为此岗位指定 Bot',
+        qaReadySkill: '同步目录并为 Bot 导入对应 Skill',
+        qaReadyFormat: 'Host 不支持创建并校验所选格式',
+        qaReadyRole: '先将此岗位加入 QA 岗位库',
+        qaReadyWorkflow: '请选择有效的工作流',
+        qaRunStatus_idle: '尚未开始',
+        qaRunStatus_ready: '已就绪',
+        qaRunStatus_running: '进行中',
+        qaRunStatus_waiting_review: '等待 Review',
+        qaRunStatus_blocked: '已阻塞',
+        qaRunStatus_failed: '失败',
+        qaRunStatus_paused: '已暂停',
+        qaRunStatus_canceled: '已取消',
+        qaRunStatus_completed: '已完成',
+        qaRunReports: '已提交 {n} 份岗位报告',
+        qaRunArtifacts: '生成的产物',
+        qaOpenTask: '打开 {role} 任务',
+        qaReviewStagePrompt: '请 Review：{stage}',
+        qaReviewCommentPlaceholder: 'Review 意见或修改要求（可选）',
+        qaReviewTargets: '选择需要返工的岗位',
+        qaReviewPass: '通过并继续',
+        qaReviewReturn: '退回修改',
+        qaAutoFlow: '自动流转',
+        qaAutoFlowHint: '开启：按预置步骤继续。关闭：每一步结束后都暂停，等待你 Review。',
+        qaCustomizeReviews: '逐步设置 Review',
+        qaUsePresetReviews: '恢复预置 Review 设置',
+        qaMoveUp: '上移',
+        qaMoveDown: '下移',
+        qaReviewNotRequired: '自动',
+        qaReviewRequired: '人工 Review',
+        'qaStage_requirement-analysis': '需求分析',
+        'qaStage_test-strategy': '测试策略与计划',
+        'qaStage_test-cases': '测试用例',
+        'qaStage_ai-case-review': 'AI 测试用例评审',
+        'qaStage_final-delivery': '最终交付',
+        qaSaveTeamDraft: '保存团队草稿',
+        qaTeamSaved: '已保存 QA 团队「{team}」。',
+        qaTeamHired: '已雇佣 QA 团队「{team}」。',
+        qaUpdateTeam: '更新团队',
         teamFieldHint: '它在哪个团队干活。团队有负责人时，调度员把活交给负责人，由负责人叫它来做。',
         noTeam: '不属于团队',
         teamLeadHint: '团队负责人：调度者把团队的活交给它',
@@ -11337,8 +12069,12 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
         projectKeyAuto: '按名称生成',
         projectKeyHint: '卡片用它编号：OPC-1、OPC-2……2 到 6 位大写字母或数字。',
         projectDir: '目录',
-        projectDirHint: '项目的任务在这个目录里工作（Harness 会把它加为工作区）。留空则用 Bots 工作区。',
+        projectDirHint: '默认放在 Documents/DSH-QA-Team 下的项目编号目录，新项目会自动创建；也可以改成其他位置。',
         projectNoDir: '没有目录：任务在 Bots 工作区里工作',
+        projectLanguage: '新生成文档的语言',
+        projectLanguageZh: '中文（默认）',
+        projectLanguageEn: '英文',
+        projectOutputFormat: '默认输出格式',
         projectBrief: '简介',
         projectBriefHint: '项目的每个任务都会读到：目标、约定、链接。',
         projectBriefPlaceholder: '这个项目是什么，活怎么干',
@@ -12425,7 +13161,7 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, DICTIONARY), 'bots: dictionaries');
         // Update reminders for every installed kadaliao plugin (see the block above).
-        kadaliaoUpdates(ctx, { React, name: '@kadaliao/dsh-bots' });
+        kadaliaoUpdates(ctx, { React, name: 'dsh-qa-team' });
         let bound = null;
         const tr = (key, params) => {
           try {
@@ -12579,14 +13315,6 @@ button.dshb-qline-light:hover{color:inherit;opacity:1}
             };
             again();
             setTimeout(again, 1500);
-          },
-          sessionTitle: (id) => {
-            try {
-              const title = service('sessions')?.list?.getSnapshot?.()?.byId?.[id]?.displayTitle;
-              return typeof title === 'string' ? title : undefined;
-            } catch {
-              return undefined;
-            }
           },
         };
         const withT = (Component, extra) => (props) => h(Component, { ...props, ...extra, env, t: typeof props.t === 'function' ? props.t : tr });

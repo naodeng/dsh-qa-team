@@ -205,6 +205,7 @@ const loadConnector = async (kind) => ({
 
 const h = fakeHarness();
 const api = apply(h.ctx, {}, { prices: false, sweep: false, startupPumpMs: 5, loadConnector, complete: async () => ({ text: '{}', usage: {} }) });
+api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' }, { createdBy: 'user' });
 const call = (name, args, sessionId) => h.tools.get(name).execute(args, sessionId ? { agent: { session: { id: sessionId } } } : {});
 const atlas = () => api.store.find('atlas');
 const forge = () => api.store.find('forge');

@@ -1,0 +1,86 @@
+{
+  "core": [
+    {
+      "id": "CORE-01",
+      "tests": [
+        "CORE-01 draft is persisted without hiring; explicit hire creates the selected bots",
+        "CORE-01 failed hiring leaves the roster empty and reports the Host error"
+      ]
+    },
+    {
+      "id": "CORE-02",
+      "tests": [
+        "CORE-02 custom bilingual role requires explicit catalog sync and binds a Skill",
+        "CORE-02 a missing English Skill is disclosed and the available version stays pinned"
+      ]
+    },
+    {
+      "id": "CORE-03",
+      "tests": [
+        "CORE-03 project can be created from the board without implicitly hiring a team",
+        "CORE-03 an invalid project folder shows the Host validation and saves nothing"
+      ]
+    },
+    {
+      "id": "CORE-04",
+      "tests": [
+        "CORE-04 project readiness blocks a run until the selected role Bot and Skill are available",
+        "CORE-05/07 full five-stage flow preserves language and formats on new artifacts"
+      ]
+    },
+    {
+      "id": "CORE-05",
+      "tests": [
+        "CORE-05/06 project run reads scoped files, uses Bot Tickets, pauses for Review and persists the approval",
+        "CORE-05/07 full five-stage flow preserves language and formats on new artifacts"
+      ]
+    },
+    {
+      "id": "CORE-06",
+      "tests": [
+        "CORE-06 reordered workflow stages and manual review choices persist with the team draft",
+        "CORE-06 disabled auto flow requires review, targets rework and blocks after two returns",
+        "CORE-06 manual mode waits for review after every supported workflow stage"
+      ]
+    },
+    {
+      "id": "CORE-07",
+      "tests": [
+        "CORE-05/07 full five-stage flow preserves language and formats on new artifacts"
+      ]
+    },
+    {
+      "id": "CORE-08",
+      "tests": [
+        "CORE-08 restarting an active run blocks it without replaying tickets or changing execution status"
+      ]
+    }
+  ],
+  "nonCore": [
+    {
+      "feature": "Team draft and explicit hiring",
+      "success": "CORE-01 draft is persisted without hiring; explicit hire creates the selected bots",
+      "negative": "CORE-01 failed hiring leaves the roster empty and reports the Host error"
+    },
+    {
+      "feature": "Bilingual role and Skill binding",
+      "success": "CORE-02 custom bilingual role requires explicit catalog sync and binds a Skill",
+      "negative": "CORE-02 a missing English Skill is disclosed and the available version stays pinned"
+    },
+    {
+      "feature": "Project folder and context scope",
+      "success": "CORE-03 project can be created from the board without implicitly hiring a team",
+      "negative": "CORE-03 an invalid project folder shows the Host validation and saves nothing"
+    },
+    {
+      "feature": "Review and rework boundary",
+      "success": "CORE-05/06 project run reads scoped files, uses Bot Tickets, pauses for Review and persists the approval",
+      "negative": "CORE-06 disabled auto flow requires review, targets rework and blocks after two returns"
+    },
+    {
+      "feature": "Output format capability",
+      "success": "CORE-05/07 full five-stage flow preserves language and formats on new artifacts",
+      "negative": "CORE-07 XLSX readiness blocks a run until native creation and validation are available"
+    }
+  ]
+}

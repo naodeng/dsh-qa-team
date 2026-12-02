@@ -25,6 +25,7 @@ test('every logo key is a catalog app, and the entries carry it', () => {
   assert.equal(byId.telegram.logo, 'telegram');
   assert.equal(byId['mcp-stdio'].logo, undefined);
   assert.equal(withLogo({ id: 'nope' }).logo, undefined);
+  assert.equal(isLogoName(null), false);
 });
 
 function request(path, method = 'GET') {

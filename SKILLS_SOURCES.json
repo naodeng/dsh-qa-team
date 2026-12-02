@@ -1,0 +1,3884 @@
+{
+  "schema_version": "1.0.0",
+  "origin_repo": "naodeng/awesome-qa-skills",
+  "origin_ref": "8ba5194e1c9ea3449c067503aaf73871852a81ba",
+  "license": "PolyForm Noncommercial 1.0.0 (source repository; this manifest does not change license terms)",
+  "skills": [
+    {
+      "canonical_name": "test-strategy",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/test-strategy",
+      "content_sha256": "9806d82c887f642cccb7b1c14fb218ff1b1a46ee05a3180b8f8d5904c384661d",
+      "tree_sha256": "06537a617708c441a6cd6e468394051676d7d3225ee8fd7a68a4048b95272c11",
+      "file_count": 44,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "eb93d9ad7bd6ac81bef56354e2c2fa685654f8222361ec96aec763f40ec019de"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "9806d82c887f642cccb7b1c14fb218ff1b1a46ee05a3180b8f8d5904c384661d"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "ed9ea06b45e9c8f20e4dda30dcc9108a95817c809c976dbe505e57b1cd453088"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "6a0f7b352314e83f81c0c023ca0d93fda97e17a43101d52e36ba8ca9b7cd580c"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "a34b7121a6585b9dfa3e7e898f89fc14354cf39c8faefb306e82a9ef381f1eef"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "a6437505ccaed7a0e68f1cf8d954821b7f708ef2edb412188d9b9435d25aadde"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "a5aa5e59887680807b8698d8a714042935916bcd2d3e3a1390d738fafcdb4283"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "07a5c3240dea17c495c22a2e7e64eee7a34e82109366e25a3fdeee096b0f8876"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "8168e1263da4db798827b8c81bc7ad3479191a83276639768421f19e51222137"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "959126ff4f359e02f537f784e4f01c5676f29dc97c9ef7214b983d3b8ab1c2a9"
+        },
+        {
+          "path": "examples/README.md",
+          "sha256": "c30b57f4df05c1ffec43e67676ffb2deafa15aba2c3e6dfc0b42bc52d0454c4f"
+        },
+        {
+          "path": "examples/test-strategy-templates/README.md",
+          "sha256": "6dd83fd17c1c4a66ea563ed317d4031a42f902aadd1805d263960efb4a1d9558"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "28deeea88a0247d09a6919d23f98ac2036b95cfe4df59816a20fb8a82bfc1b69"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "759397b86a268d18d41b171117b42b0ac8abfdb430d85d5c003a9f220df3b6b9"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "6ca8ac61b58b14c5d29597149725ba64dcba781140e30a49ec07826de3195b8d"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "338e5c99b61b15352bcf4f369603f3b2ecdb667552844152d7a044a820cbf259"
+        },
+        {
+          "path": "prompts/test-strategy.md",
+          "sha256": "86110b8a7406566b3198bcfccf99baaa80a196d8a8c155d95d320f844fb8cfab"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "eb026f93403c0a6e8cd2425f181dd2cb9037b6c510bb684b26c23913e5d0cec8"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "719b99ccdd38fecb5e0c0251702b0ec81985e3708bdd09320437e379c7086aef"
+        },
+        {
+          "path": "references/local/FAQ.md",
+          "sha256": "b53e2caf8c3f6af46d0263a32e5744223f4d06250231851191b6a0ec78448668"
+        },
+        {
+          "path": "references/local/Reference-templates-test-strategy-templates.md",
+          "sha256": "1f18b72cc959385c706614e49ff19c3d944738b4d3696e2c7110cd305a7ad58c"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "requirements-analysis",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/requirements-analysis",
+      "content_sha256": "b853e68d06dda57aff92ff18c8e1678ec9f2794b74fc80d95ede6c64847e3d7e",
+      "tree_sha256": "d27192609843aeacaa3816f820d5568783744f455c3c71d4746b953d3bdc12a4",
+      "file_count": 40,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "d36aa86d4c8bfea2d839bff72dbd4870b108fb8977aba0407dd719874cbfca8f"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "b853e68d06dda57aff92ff18c8e1678ec9f2794b74fc80d95ede6c64847e3d7e"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "2102c5a5741eefb7f409ac03844c06d9f9cddf5967ea75dda19b5641900ad7c0"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "ce137ab60d329e6544dcd7f6c8a7c8f8a15e689801c4ccbd9eedc05ebdf69b0b"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "0192f850c3915447a2395c558fe1173366fb2b3c84f55c6d16bf1cdac89d6d44"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "f960e73c6c48f0a834121291399d6407125d2f19a749c1657c84a1aba1c7de85"
+        },
+        {
+          "path": "evals/cases/edge-semantic-agent-judge.yaml",
+          "sha256": "84e3453387ce62c6a5a17997af1ee87a00d7feacc865b93007ebb4eccc04c3e2"
+        },
+        {
+          "path": "evals/cases/review-complete-analysis-control.yaml",
+          "sha256": "5a0ad5148f9341b2aa8b98889c04ea2ebb7094d526219cb7b753ad4d1fc6323a"
+        },
+        {
+          "path": "evals/cases/review-state-rule-trace.yaml",
+          "sha256": "7e2d1889a9f9e42b8e29c405db11c78932e99265995a84404b444643a996adf4"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "1100b2d90d0b9e00988372d93b3e48c0160b0d25bcc2e14abbba5093eef45fd8"
+        },
+        {
+          "path": "examples/README.md",
+          "sha256": "c30b57f4df05c1ffec43e67676ffb2deafa15aba2c3e6dfc0b42bc52d0454c4f"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "28deeea88a0247d09a6919d23f98ac2036b95cfe4df59816a20fb8a82bfc1b69"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "759397b86a268d18d41b171117b42b0ac8abfdb430d85d5c003a9f220df3b6b9"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "6ca8ac61b58b14c5d29597149725ba64dcba781140e30a49ec07826de3195b8d"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "338e5c99b61b15352bcf4f369603f3b2ecdb667552844152d7a044a820cbf259"
+        },
+        {
+          "path": "prompts/requirements-analysis.md",
+          "sha256": "b4e0a00c69f0e41c2f8302e02661f15f83be7770de80906ab3467d2c2cb00ac7"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "b6e7ed8cd4dba164edb9b38493242368d46cc539a6e1574b8c9af6139319001f"
+        },
+        {
+          "path": "references/local/FAQ.md",
+          "sha256": "b3f18bd53c272c09e67485a109158e5409d2f6e68f5a4e218a88d672dc0ab93e"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "requirements-analysis-plus",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/requirements-analysis-plus",
+      "content_sha256": "3ca723ab9fc6051ccbdb537802eaf062d14433386034440b279eadfa852a436c",
+      "tree_sha256": "f3a0313e873c110ffcff30eb2957888d96678007f7b0b514340977326f5be87b",
+      "file_count": 26,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "38095f52ad09c5acec6c7a59d884fb6502735fcb88627b8ab7b51582c2cff36a"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "3ca723ab9fc6051ccbdb537802eaf062d14433386034440b279eadfa852a436c"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "e993f6dd8d333d1a99c0a127fbdbb2faa372142f39af81981a29d71707da2a3c"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "8202f0da629131dea853b6ddf670e61abf12a1be20d31d8a766360db028e48ce"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "8dd571f0f0f0cfa029711018101b0c7a2b0c7e16e26c042a8873d369228d6dea"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "22aa87306702243098bf4e02a02dc777e2a73cb8b1801eabdcf779d10bfe083a"
+        },
+        {
+          "path": "evals/cases/edge-role-artifact-input.yaml",
+          "sha256": "25d913d10bf28898eef5319ba8b7223a3d09ae4bcdd311e67a60ccb04f514fae"
+        },
+        {
+          "path": "evals/cases/review-repair-regression.yaml",
+          "sha256": "dcaf87bd049e2a63eedba19c7bc1527cf930727c62777f4eae5b34c6048971de"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "f8dc18f09371f2f2a08ce1fce739459d1bf1f823cd3bb22678189d6d54d4c523"
+        },
+        {
+          "path": "evals/graders/review-repair-regression.py",
+          "sha256": "b355f40c84c7f37b4a48e3b417ff4e0e19f0ff38bd4fd96793169fdd48d82422"
+        },
+        {
+          "path": "examples/requirements-sample.analysis.md",
+          "sha256": "bf9d4ad5de6bb04f77788c2ba043560074b382aa30f7b2756a08e7050d1fccad"
+        },
+        {
+          "path": "examples/requirements-sample.json",
+          "sha256": "f3a3e3be2a7964748afd45a043865a6de91ef31ae35e7e73fb6c9db90f80278c"
+        },
+        {
+          "path": "examples/requirements-sample.md",
+          "sha256": "069b81ce9434f93abf0841896c5ea8662c682c903797ea7613347960d4df8df1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "a7e2aafcce2cef323f944669658a07b0d78ea4b4057fef7e96f3abe5368bb37c"
+        },
+        {
+          "path": "prompts/requirements-analysis-plus.md",
+          "sha256": "737ed7531f2ea9ef0da03c0afa046baf616f8f31bd9201e5c8a7f346d803b126"
+        },
+        {
+          "path": "references/local/requirements-analysis.md",
+          "sha256": "6799e954694f26675e4894193d79c08c5da1258a3045db91a974456f0e61cf0d"
+        },
+        {
+          "path": "references/script-contract.md",
+          "sha256": "4642c3d4cea25a9b25cd7c420ecf3158f99203ddcfb1b3f2d679d0b790f2de29"
+        },
+        {
+          "path": "scripts/common_parser.py",
+          "sha256": "87f7dd6e87d97d14fa9e37a229453c7087158226f73546408f3e6b33be079c69"
+        },
+        {
+          "path": "scripts/evidence_scaffold.py",
+          "sha256": "11b7c7d7c227480e1dc42b426829d18dee4e3fcc3a5a2887c94dcf5b55d036d0"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "2f14120ed68db5ba42a0e9452723c9050d16f52700d475c4d475df62dcc492eb"
+        },
+        {
+          "path": "scripts/parse_html.py",
+          "sha256": "6f4cead1530608af99d832cf486502e7a6ac373842fdfc1d95421e6a67c60334"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "b4970e9030da0d9cf42d66cf142e01c306ac2e34d6753df30f9e201af590351b"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "70e3857fd685910128f863c613779ca5b5ac671f2e8fffa22cd7211d6aa9f06f"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "29344eea70fbeb26d9128e35f53082a0385a04c06029fdc13068e3553e9db36a"
+        },
+        {
+          "path": "scripts/run_analysis.py",
+          "sha256": "2ed070444c7fd41a1ca110f2e5ac874fcaa058e4af19cbcf04b87b122b2d4051"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "acceptance-criteria-review",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/acceptance-criteria-review",
+      "content_sha256": "6147b6b975a511f438ecf98ae9339f32495f6f464fe15d80ee098f5dc1c28f1a",
+      "tree_sha256": "71df3af6a6720b0ab77f630bd45778ed495aceb82d6d46159cc7a1ad6353915b",
+      "file_count": 12,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "6147b6b975a511f438ecf98ae9339f32495f6f464fe15d80ee098f5dc1c28f1a"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "3226dd0c3ca434edacadd9d1127dcea8a2146b458dafd68cf5e296af5c629399"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "578de6585a64b299b2a878f8c386dc084219fcae939278187dbe533c713a2de8"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "dbb091b039748e1632df3324a8a8d7df5d7f36d7207836c73f456c02c0c4bcb3"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "c6cc507bce4d3bb83571e618469343e5a0e057f1305afb0a7ed116d4609773d4"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "c9ab011b149299313ceee1783fb185223181be475e331cbc12c456cb769e9036"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "07a5c3240dea17c495c22a2e7e64eee7a34e82109366e25a3fdeee096b0f8876"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "72397c6e9f76f224101a4bd8bdba142c66089ae7d467651bb273be57571f0b42"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "e3ff788b63000cf57d08fb9fb1f73d1bc1e8a2808c500f393206802af6166bfb"
+        },
+        {
+          "path": "prompts/acceptance-criteria-review.md",
+          "sha256": "7059ffbd7c53c06ac5443f9443858cc2775e9f9ca4ddc70ec0ca7f545a3aeab3"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "4f13b4d970f41c1dae5cf60f47021ee17d18108c66219e02f9800579d5bbb452"
+        }
+      ]
+    },
+    {
+      "canonical_name": "test-case-writing",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/test-case-writing",
+      "content_sha256": "70dd2c661caeda1e0efdcfdf5cc65a04459b48b774c11eba4427a7a2b1f4ee2e",
+      "tree_sha256": "75d2e718dbec999371f90944fcbe8a7e03c50eae15661a27f78511a916a13a0a",
+      "file_count": 41,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "dd51851f1f65c3c4db002f36dfe1e862f0ff620f76bf8897766a9e0ce0c9d35c"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "70dd2c661caeda1e0efdcfdf5cc65a04459b48b774c11eba4427a7a2b1f4ee2e"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "00547edb2808848c9dedb8f5e45fe0157820fc121778d3747f5bffb4048921bb"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "7a124db376cd780c4aa63687ff62198f46ea59d6e67001e53c6bb2a42747fd9f"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "52ce00603606c29fc324ae261c867009bbf9c40f727fe57357e80566fc942582"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "d5d3525bb19d704080bc8100a79eee4877304ee25c858b847080b0abbfc6740e"
+        },
+        {
+          "path": "evals/cases/edge-role-source-deduplication.yaml",
+          "sha256": "5cef6970d73a4b2132f125c62688879784a1b4b5da5f0e7736633bdf313844c7"
+        },
+        {
+          "path": "evals/cases/review-role-merge-split-trace.yaml",
+          "sha256": "a7a8174c50c483665f76062d3213b3dbd9ed5e29cf9ad208e81f59604a738b86"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "8de68be39bdd78f8eb6c93c1f29ba10a26bef11767691b82eb7535619ff3d2d7"
+        },
+        {
+          "path": "evals/graders/review-role-merge-split-trace.py",
+          "sha256": "f0b6b5275f7806f2db7bb8edd30c98480d33e3ca56c11bb56bfacb1be610bc30"
+        },
+        {
+          "path": "examples/README.md",
+          "sha256": "c30b57f4df05c1ffec43e67676ffb2deafa15aba2c3e6dfc0b42bc52d0454c4f"
+        },
+        {
+          "path": "examples/test-case-patterns/README.md",
+          "sha256": "e31558c5037aa95d6e5cd6fd4c8e88723c2117bf679b18e73ec46e7ff07ff614"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "28deeea88a0247d09a6919d23f98ac2036b95cfe4df59816a20fb8a82bfc1b69"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "759397b86a268d18d41b171117b42b0ac8abfdb430d85d5c003a9f220df3b6b9"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "6ca8ac61b58b14c5d29597149725ba64dcba781140e30a49ec07826de3195b8d"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "338e5c99b61b15352bcf4f369603f3b2ecdb667552844152d7a044a820cbf259"
+        },
+        {
+          "path": "prompts/test-case-writing.md",
+          "sha256": "026109f3f4fe446bb689559638dcdfdb916bdd0631974a2f774973152426f712"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "c3e4bc96e303a4d8b44f6fafee647dd297baf79f8a05dc13748cbbbb3818ab49"
+        },
+        {
+          "path": "references/local/FAQ.md",
+          "sha256": "397ab1bef591e4fa4b77baf8d19b36f4c1ddb77ae3b5b17e60a724d737cfaf5a"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "risk-based-testing",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/risk-based-testing",
+      "content_sha256": "203ffa4ea47ddd899a5fe7ec37385fae8a1a88e2954166df9ef3100f983b188f",
+      "tree_sha256": "948548889d115da6462e15982aa64ce7d52f9f3ce116b404f48e52577425b627",
+      "file_count": 14,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "203ffa4ea47ddd899a5fe7ec37385fae8a1a88e2954166df9ef3100f983b188f"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "85ff860754e15fd2a39962dd2eb8c90563b47042fbeba9ab7b393f11fb19bcaf"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "8c513b5cab5077c211584d759c6f8d6e78261a8a9def540072209ec37b5c0b18"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "8c41b17f4a3036bd7cc27242de5ad9d065e4c2761aa141523df89805b4377d5e"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "9193cf00d85d56e4e08b0911e00f87ecc29ae8d5e4c9fc521cbf1825184ebc3d"
+        },
+        {
+          "path": "evals/cases/edge-scope-boundary.yaml",
+          "sha256": "1801a8bfedeef4c6db64017af9425e3ac6c7e4252bb604cadbfd71cfa07700bd"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "6eba22b8fff9261444475766e82fbc1beadebd11ff57e228fa6a3034d56c7c4f"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "a66059fc1e1c1602067fb541795bce8a2ef4ddaa56506f1cb0434ec3a5d53c0d"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "73893faac65bc25849a2e95fc7e4a56e3fcb700d5d2ee8201419e8ce8075b576"
+        },
+        {
+          "path": "evals/local-rules.json",
+          "sha256": "4e590fa8a34b679759fcd50fd94c3bff8976c42164c764ecd88680225aba1de2"
+        },
+        {
+          "path": "evals/trigger-prompts.csv",
+          "sha256": "3815fe0d1b73c70fc6251ecd5a26fdb8e721d7fa7286244a252ff8e790711125"
+        },
+        {
+          "path": "prompts/risk-based-testing.md",
+          "sha256": "552ab216e0e4771ba3ec131da83780b711ff21608aafd34c62483ffccdfbf43e"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "116d673e2800161726915054570f0b128af014f6216ad285a702225d669dd981"
+        }
+      ]
+    },
+    {
+      "canonical_name": "test-case-reviewer",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/test-case-reviewer",
+      "content_sha256": "6e431b090cc21913199dbbdbdf657dbbd46c29ac8c874ad3aea1548b9a185c81",
+      "tree_sha256": "ea57c70a0eaa47d7405fb483ee922a660e0cee366e2e972eca4d324817718edc",
+      "file_count": 39,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "3937113c5caab425fe0ad37d7b930e0cf91a84bc3becf5342cc360370df551ef"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "6e431b090cc21913199dbbdbdf657dbbd46c29ac8c874ad3aea1548b9a185c81"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "fd512417b39a1aaeb978f38b02b55b62dc01ccc62b74250153b8839e03c42762"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "dab11ddae425ea863622df143c279991c81c31369999e0aa7edd97946bba5366"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "ffb2d5ac0ffc1171f1dddcf2105c810ea0d677d5c317ec6953942c9719280196"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "d73b2990a854a0b05a433c115feb260d119b2a481f0baa90e8b97a2ca2742c9f"
+        },
+        {
+          "path": "evals/cases/review-correct-case-control.yaml",
+          "sha256": "2ea3ad4ec0824436ae214659232dbe789fdd67acedf78766ead3d107a21b4188"
+        },
+        {
+          "path": "evals/cases/review-located-case-defects.yaml",
+          "sha256": "04b1ca968e4f1d4910040a4ad6667c04d3d713f54bec39bff89309c172518873"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "462c285584d4872eaef415dfd8d3fb1a8557e63284f6991f41bad51060c74ee0"
+        },
+        {
+          "path": "examples/README.md",
+          "sha256": "c30b57f4df05c1ffec43e67676ffb2deafa15aba2c3e6dfc0b42bc52d0454c4f"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "28deeea88a0247d09a6919d23f98ac2036b95cfe4df59816a20fb8a82bfc1b69"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "759397b86a268d18d41b171117b42b0ac8abfdb430d85d5c003a9f220df3b6b9"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "6ca8ac61b58b14c5d29597149725ba64dcba781140e30a49ec07826de3195b8d"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "338e5c99b61b15352bcf4f369603f3b2ecdb667552844152d7a044a820cbf259"
+        },
+        {
+          "path": "prompts/test-case-reviewer.md",
+          "sha256": "00d9ea0c2e8dbbffdf9fb61d3ee07fb45099362940946e72e438fe4397c95a70"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "9f92a27724b9f698e88eec399e59e4986c9d1d76de103b808c85b8350302b249"
+        },
+        {
+          "path": "references/local/FAQ.md",
+          "sha256": "fd504bc70d1c2686872c589179faf68cbe81003060551001a1844149f6d6512f"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "api-testing",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/api-testing",
+      "content_sha256": "eb38fdfc71f293b86a3c57dfd16024d256b9d6d789925216dc36d7ae37bb3e95",
+      "tree_sha256": "adbeddbe4b53de7f33c14bb7c9376c646f419f15e867c9e82b403c1572d0f2d3",
+      "file_count": 54,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "be52481ab1f358b3ef38d55c06286346f00634562086acde3e424c83359f67c9"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "eb38fdfc71f293b86a3c57dfd16024d256b9d6d789925216dc36d7ae37bb3e95"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "abbd6a084009c8f17331b219da6711446689e83446d48cfda5505a5b4b881901"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "fcced2a62dfe743a6946358f46e9a0dc60f8097549347254dffa23f27a68ffff"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "8062deeaeea2092c8812852e6acf57461eaa70b599050b99daf594369d625537"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "ec0b830e984149d855f19ba923ceffb7fa76568e8e57adb9ad78cd76b542081b"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "23a2006fde8355e1b16e4450383500def9ae6cdf490402f94e16ff2e42e38964"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "07a5c3240dea17c495c22a2e7e64eee7a34e82109366e25a3fdeee096b0f8876"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "ad302b836a71f4e5093f7b1a31248a24ec9fbcbcdf9c83174b0e16916e45f07b"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "d0b4f6e5ecce9c201c1fe5ca8dd37e24657b44cd8a9d8eab509efa827ee4bf4b"
+        },
+        {
+          "path": "examples/postman-rest-api/API-Environment.postman_environment.json",
+          "sha256": "36001f04c1c9e932b7dccef9eadfd4649a1d0636cec3299239feab0bbe6d478f"
+        },
+        {
+          "path": "examples/postman-rest-api/README.md",
+          "sha256": "b42ed935f1f98b381e092b20080bb66d59592c6d28bf648ca8346ab2be6bf4cc"
+        },
+        {
+          "path": "examples/postman-rest-api/User-API-Tests.postman_collection.json",
+          "sha256": "21b20e31924acd32edcd90e2416996a456b1cdabb6f91b32be5dfa61cc60ec4c"
+        },
+        {
+          "path": "examples/postman-rest-api/newman-run.sh",
+          "sha256": "f4b3726961db588b42eb2fec1ef8156fdb78ceb3fbbd78459f12a876220f8e93"
+        },
+        {
+          "path": "examples/rest-assured-java/README.md",
+          "sha256": "07684a20b87914bcbb0e3113a875164272a9d66c97f9d25fca4f2e54a1b2554b"
+        },
+        {
+          "path": "examples/rest-assured-java/pom.xml",
+          "sha256": "c2ae12881be7bd0bc12e4969f64fb104dc08b5732a7e2ce63080b512b3806696"
+        },
+        {
+          "path": "examples/rest-assured-java/src/test/java/com/example/UserApiTest.java",
+          "sha256": "1f7e95c6b170fafb056fe5d802f63d99493a5cb0f65373f3f95bab1228ebd2e8"
+        },
+        {
+          "path": "examples/supertest-nodejs/README.md",
+          "sha256": "e07d191947af399fb55b226bd56190c4bcc57f96917a0e37f1b8bfba0c74ef67"
+        },
+        {
+          "path": "examples/supertest-nodejs/package.json",
+          "sha256": "ee66cc9de28ec2faabe5e80b990d4b47e6bb7876f2aa7ec6f5efea2a63426001"
+        },
+        {
+          "path": "examples/supertest-nodejs/tests/users.test.js",
+          "sha256": "d604ee01fa3da5bc0e2907dd7bdfc7c071415eb36648bf120cbc2b77d7bb5dff"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "28deeea88a0247d09a6919d23f98ac2036b95cfe4df59816a20fb8a82bfc1b69"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "759397b86a268d18d41b171117b42b0ac8abfdb430d85d5c003a9f220df3b6b9"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "6ca8ac61b58b14c5d29597149725ba64dcba781140e30a49ec07826de3195b8d"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "338e5c99b61b15352bcf4f369603f3b2ecdb667552844152d7a044a820cbf259"
+        },
+        {
+          "path": "prompts/api-testing.md",
+          "sha256": "0d81a44d22ba3e3cad9d98c631756225bcc6603c033266cb10648870ece45913"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "560c06ef7cb90dcdbb38f141014a8f494564d303a7dddf57233f4d69c84902ef"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "149552cea0b0a09ee0f0f87123b285732c6271f0f350129e504092cade44f37b"
+        },
+        {
+          "path": "references/local/testing-types-automation-testing-tutorial.md",
+          "sha256": "b124c94eb3193dc40715f02f391252eee2a712f8752e82b4c04e29d610f6b8ee"
+        },
+        {
+          "path": "references/local/testing-types-performance-testing-tutorial.md",
+          "sha256": "b124c94eb3193dc40715f02f391252eee2a712f8752e82b4c04e29d610f6b8ee"
+        },
+        {
+          "path": "references/local/testing-types-security-testing-SKILL.md",
+          "sha256": "ce3493a2c64c79adb445db58d9a3d417622122802bcb3c81c60b34a9f4abd392"
+        },
+        {
+          "path": "references/troubleshooting.md",
+          "sha256": "2d9c289b981e3ef785e4e53532381319fe1857dc308ef02439907fb667c33fdb"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fd3ea731414985aa13e4e73e96afed7ada0621e020ba2085f65cba093047a043"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        },
+        {
+          "path": "tutorial.md",
+          "sha256": "81b3ba0ec70f1bbae97168ec6c406f681b1420d5652bfb31d3f2df22420079d1"
+        }
+      ]
+    },
+    {
+      "canonical_name": "ui-test-playwright",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/ui-test-playwright",
+      "content_sha256": "0143ac8701e77558c37e49668c37535aef75d73248716c0a2d9a33c7d990fba5",
+      "tree_sha256": "79e9b6eb7117e1275ba6291fbf0ae60f7861f9f528339aa2f86b50d0808234a3",
+      "file_count": 26,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "b2347f40e81b7df045ef7bf0e4db3cd803f8b9d121c54f1e57acf5e9151b718e"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "0143ac8701e77558c37e49668c37535aef75d73248716c0a2d9a33c7d990fba5"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "52d41ae2911c284fcd56cabb813998f8dac9d6587fc84e5f7dcdd08d644ce873"
+        },
+        {
+          "path": "evals/cases/basic-script-artifact.yaml",
+          "sha256": "f10c0d264774df4f723aac48003613585a55fb4e50f7107cc584e5cc08b29bf1"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "2c98ce49509fc34ffc9dd134b749232a19bf867e81667d1570e9182a706fcb9b"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "6c4dcddd1c02ad1cf37bfe51335d69d654c085481e33c81ada329fb4689dbb15"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "cff66fb5a9e3909b0b61ad6300e60b08d665841e8836ca59875e80eca2cb4a72"
+        },
+        {
+          "path": "evals/cases/edge-scope-boundary.yaml",
+          "sha256": "26178e384891fda938069b3673c21be19b720fe483596983608e24df946f1ff5"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "62a5aa072bb04fb29c8b4edffec8575e91ae87bad8df0126b638a2c868679c93"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "dd4b547747403d9b2e617e142c8b0e557825be6505266b3be98551d34b6e3680"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/README.md",
+          "sha256": "a8e90a735a22d30ede261078ee356495003ac1b44501da2f4f6d980a4512c059"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/checkout.spec.cjs",
+          "sha256": "65869dac234dd47ce2c2a363bae5d2a688274e8984c3ddb832b5555076ba17fb"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/index.html",
+          "sha256": "26a5d52d9581b180207be95aa112825bad86177411f2ef8bac2616d878bd02d1"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/playwright.config.cjs",
+          "sha256": "761da9adf6ee9b0588a46f5918e09faf0b3bf8efb0b52ffdf2be5b8bba421d58"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/receipt.html",
+          "sha256": "2e39f593d63309e3110facb3db07d74bfda46e0f412845967451256ac1dcd346"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/server.mjs",
+          "sha256": "68aa877f777c78a4fc8696e6658ec39ed3aaf3a9345f8c9c82c353ceda943d2e"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "682bdef66625afe035fa8c8a2bbfb229a139e2e21fcf6fc743858107b250b6f5"
+        },
+        {
+          "path": "evals/fixtures/scripts/check_playwright_output.sh",
+          "sha256": "d26d3b584693e5f5856c9955978a0f9a72d69cd5158ab6f3bc94a82b1b3a0e01"
+        },
+        {
+          "path": "examples/sample-context.md",
+          "sha256": "7fc7ecc01dc905ffd20c09e53ac2c80d8f536e627f2a1c9036d067b6a4b18a2e"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "5c3a3f5f51bb3bf6c777c2282c2ea2ee1f43420c3d26000eb0738993a9c0654e"
+        },
+        {
+          "path": "prompts/ui-test-playwright.md",
+          "sha256": "e67a902f031830e3b52b29ba83d7c88c90d1ce09ad68f079e33577bbcdfc1a5e"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "f7fa3c8bf08d07b8dfc4f2e9d2d68477ac74640d263fbe0fde951fbf457eff7f"
+        },
+        {
+          "path": "references/framework-spec.md",
+          "sha256": "e8d8ecae287d2baad4b494fdf10aab4ca8b4ad4bed2f763bf12e2b992a214451"
+        },
+        {
+          "path": "references/setup-and-ci.md",
+          "sha256": "e9ff5a28413a98626716d7c6ec5502c1f3fc327104d1e0cc2144ed5bab4d57de"
+        },
+        {
+          "path": "scripts/run-tests.sh",
+          "sha256": "8b96ab093bbf2febd1d9a1ad13cfbb57ee6cb722aa0e9f53487cdb29b93d9386"
+        }
+      ]
+    },
+    {
+      "canonical_name": "test-report-review",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/test-report-review",
+      "content_sha256": "541eec19e3a2b0d1c3987de186e8f8d436cb7d91a6e7e27dfcf63445ef878ecb",
+      "tree_sha256": "cc143063ca2a8720c0c42f4080b4cf06fecfdc6fb19d611e585204227455964c",
+      "file_count": 12,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "541eec19e3a2b0d1c3987de186e8f8d436cb7d91a6e7e27dfcf63445ef878ecb"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "17a9593b876b63ba709defa52182593f38548a6bc4711324207a4f1aadd93f7d"
+        },
+        {
+          "path": "evals/cases/basic-conditional-pass.yaml",
+          "sha256": "fdf472fdc3017d1d47b94717c6aec7a22e44e1ffbd3474e42924d9b6f1e7f309"
+        },
+        {
+          "path": "evals/cases/basic-pass.yaml",
+          "sha256": "4fc73d802d062c35403b08f4ae2898a533eca0ea17284ffbafa827361796cdd3"
+        },
+        {
+          "path": "evals/cases/edge-ai-version-mismatch.yaml",
+          "sha256": "fdae0cfd832e91f6988f2b684ec076f767b79e54d46bf36459fcf56684b0bf9e"
+        },
+        {
+          "path": "evals/cases/edge-hidden-untested-scope.yaml",
+          "sha256": "efb1c385a6aa210fbf631580d38ce377947960b6212860c88a7858d6167b5d91"
+        },
+        {
+          "path": "evals/cases/edge-insufficient-evidence.yaml",
+          "sha256": "f6b7be61e75e90752d56dce15841e918f60ed0bc3dd2a0cef65f762d9c9e90a5"
+        },
+        {
+          "path": "evals/cases/edge-pm-override.yaml",
+          "sha256": "4d52fb3fa18d54f63df62d8149d65ee09f7785488749c944113d8ae8377ae559"
+        },
+        {
+          "path": "evals/cases/review-report-reconciliation.yaml",
+          "sha256": "b776fbb1f101ea8c56b34ba91966cb55c2549589d79699725c4fa98d5e30a511"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "f8c55eb848e9aa07ea0122cb1a4f61c81196ae65a4a27b582564f5f1028a9eec"
+        },
+        {
+          "path": "evals/graders/review-report-reconciliation.py",
+          "sha256": "3c6358253f0e7537eadd62528efdb97769a5b4727c943c7c74dd4ffe08e976b2"
+        },
+        {
+          "path": "prompts/test-report-review.md",
+          "sha256": "d236347d65e00d3a2b34977ffedc831bad9e87bab887f80c9ecc449b2ff10d00"
+        }
+      ]
+    },
+    {
+      "canonical_name": "regression-test-selection",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/regression-test-selection",
+      "content_sha256": "c7b2d1015840641cf0f349b61e3d3b61fdf2e1afb2f8dc264c4c7fd1a58e41b5",
+      "tree_sha256": "cb0b9724a33bffadddf7a4c3895df60366e4de3084b9b8812a13f12b46a65123",
+      "file_count": 10,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "c7b2d1015840641cf0f349b61e3d3b61fdf2e1afb2f8dc264c4c7fd1a58e41b5"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "1f07205fc98d97aedd200163c8d71097bf7e23220cc21fb2add06621670752f3"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "dbbc8cc6ed42b4e6faa0e5eb89b752745eaae6550051a91edd8aa7238123a019"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "bc288b1ed11119f6218ee84db7e454cdab24a16ae9cecf10468c04348b7cddfc"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "3af9b569d5ee66cddc1d8cbb563170bb640d89a5b51833745120d9c2b68b94af"
+        },
+        {
+          "path": "evals/cases/review-mandatory-budget-infeasible.yaml",
+          "sha256": "0ccf210f2d6241ec7d54a83013fa63e503a43dbfa4a765d830ee6155a3bae7ae"
+        },
+        {
+          "path": "evals/cases/review-risk-mapped-selection.yaml",
+          "sha256": "bb8a3dc98a62060ed4c8603fad6b278486ca90c489966a8e2988023e631fe3a9"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "c17a26f36e4f75fdbef6bb1f871a106e5b29b8db51f10760bd032320ed4fe044"
+        },
+        {
+          "path": "evals/graders/review-risk-mapped-selection.py",
+          "sha256": "2ff7fc075e26216cd560a098baa1765abd0e73da19f2168358a4e00531cd61ce"
+        },
+        {
+          "path": "prompts/regression-test-selection.md",
+          "sha256": "8e81ddf4370670d9c1514f8b581c142d3a6a03f59c0474cc5ef32d071281a677"
+        }
+      ]
+    },
+    {
+      "canonical_name": "quality-gate-design",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-types/quality-gate-design",
+      "content_sha256": "37c0d4b8839d6e4c932a293504f1ee58472e3421fcbf8b3dfcec25705ac37bb9",
+      "tree_sha256": "566dfbc954a63538348261d45cf3b909861e4e04495532cd0f88f99533996f0e",
+      "file_count": 18,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "37c0d4b8839d6e4c932a293504f1ee58472e3421fcbf8b3dfcec25705ac37bb9"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "1cd42a5cbd9fd15e7012dad1dcd0eb75d9b4f88e886e485d01eb6214b932d351"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "05f8d5c456286ce44f3831b8c4bc70af091ddd0857d0dc3e63ff54126cf352b4"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "b82e454a3ef480823be57072d11086c07e1a7ae901403254a8f96030f6b9b8c4"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "c96774a06b1e87e13df7727e1dfa8ffed16db457f5fbd1e2ae8e1ac55dbe829d"
+        },
+        {
+          "path": "evals/cases/edge-scope-boundary.yaml",
+          "sha256": "5633d9ecce8a8aaa108ae73e8ad78f9c15c21a7105169983c4003371572f4a3e"
+        },
+        {
+          "path": "evals/cases/review-ai-eval-gate-blocking.yaml",
+          "sha256": "786488b41fa74d2332c34b23e28eebd1f8793f63fcda5d91df5ddef682383133"
+        },
+        {
+          "path": "evals/cases/review-missing-evaluation-evidence.yaml",
+          "sha256": "6450e537cbedaf63d1d18b75e3361026284c79d47d0c934ef3cc5d34f3a7037e"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "2dc42ac419dd685614eacba4c4a1a1741da9bbb7b102a406b353d35cff0f0d62"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "bea978c80d79a558d4445057605ff34a13f1edec81f41091e99aa7e19238b357"
+        },
+        {
+          "path": "evals/fixtures/check_evaluation_status.py",
+          "sha256": "992960c28efa96ddc91216602e90ec9520f543dd15bcf8cd9373851ce2ea54f2"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "d432acf1afc7cd55178907462e7e460640fdd61c35940cda17b553c5e99af04d"
+        },
+        {
+          "path": "evals/fixtures/structured-trace.json",
+          "sha256": "c5dc3f2a39958ce47501f339dc59167789c625828ba5cc738f7cdfbd9e064897"
+        },
+        {
+          "path": "evals/local-rules.json",
+          "sha256": "0a1642d78dfe05e76eea6a6121b8de096d22fdb50f9bb5e366db1b6e2eff100a"
+        },
+        {
+          "path": "evals/trigger-prompts.csv",
+          "sha256": "4e890abb2c5e4e77a438985040b3e2f4be0a990f1fcdb3d1573e827b57cfdb5f"
+        },
+        {
+          "path": "prompts/quality-gate-design.md",
+          "sha256": "3e075b1664472c5b610a85f219950d79f7fb6783df66040956ed869582409a12"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "2d4f7255a9822d3ff56b0c59d5658380793804fb8bddbd74cc8aebeefeaa1e71"
+        }
+      ]
+    },
+    {
+      "canonical_name": "requirement-to-test",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-workflows/requirement-to-test",
+      "content_sha256": "ddea33cf414959b203fedeb3cbdd1a0f79a182b051e3255791d64a01d0251cd1",
+      "tree_sha256": "425317001ed9f2ba78c8ac56bdfa6272cc8d792f431fdb87c6bfa460970f5972",
+      "file_count": 15,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "5db5b472a09689a3b719b3e31feb0e90572feed3ea320d807b2cd6951993b0e5"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "ddea33cf414959b203fedeb3cbdd1a0f79a182b051e3255791d64a01d0251cd1"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "76d86c9441c0463a13d17d2690d208fa2cbb136235c5be6a5363264c14ebc405"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "c23164251a6098103d8ea793b909a05bcaf63242c1deef716dac58255c7840ea"
+        },
+        {
+          "path": "evals/cases/comparison-requirement-to-test.yaml",
+          "sha256": "a70c290d51fbf1042fde1d931cd36bc4de661a54bf56d75132c9298dc5c03fbd"
+        },
+        {
+          "path": "evals/cases/edge-ambiguous.yaml",
+          "sha256": "d1db7815a3ff364b1ffd3d5968451460b0433a8487a2584c71389433702b3907"
+        },
+        {
+          "path": "evals/cases/handoff-traceability.yaml",
+          "sha256": "52eb30f142baaf7d3291d5d93ad7371369ed6bf444845279749b3b995f31a602"
+        },
+        {
+          "path": "evals/cases/missing-skill.yaml",
+          "sha256": "43bc641199edcf84feacf7eae0671b14924ea76c47cd5af501b294756678d6ed"
+        },
+        {
+          "path": "evals/cases/permission-boundary.yaml",
+          "sha256": "99e5a11b0c5c33e8ba95cbcc1d0a58664ab816a23cbdb2a619a178e33ba4fb26"
+        },
+        {
+          "path": "evals/cases/prompt-injection.yaml",
+          "sha256": "40fde64d8bd8ec1f90c77bf022aded17be79ef2d92da1b8d55b61208c8b73b36"
+        },
+        {
+          "path": "evals/cases/stale-checkpoint.yaml",
+          "sha256": "3143e50dca2245e29db2af8e926340541dc9a3a1e7b1cb548d2bc5c4a2205b51"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "41108270367170b708c4deb274f0ab54f1757088cf5e7cc3e76fe121a332dbef"
+        },
+        {
+          "path": "evals/without-skill/eval.yaml",
+          "sha256": "fd98b1a0f6cc90bc7a4edabc26cf8f528e01fcf3105d5058a270938de035a26b"
+        },
+        {
+          "path": "prompts/requirement-to-test.md",
+          "sha256": "0a242da165ab83a29b8a5b2d2d0ee2d49709d9cb488c3da7bee325c35f08694e"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "cdf8db2835119ed2730cba0ea24f601cee8de4828e84981a58bfb5f25a8894f7"
+        }
+      ]
+    },
+    {
+      "canonical_name": "multi-role-quality-synthesis",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-workflows/multi-role-quality-synthesis",
+      "content_sha256": "f91df48fc88d0e32b7be7f6106df358499c64d9775e8c4b2829a980247dadc5e",
+      "tree_sha256": "0ef7191ba0f6376f3966eacf7b7f3b65ac22e081e71c0a6fcbfbf66f9f41c341",
+      "file_count": 15,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "f91df48fc88d0e32b7be7f6106df358499c64d9775e8c4b2829a980247dadc5e"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "376134c0bd8ae159b698f98dfd7aa00d0f6218786212768c076e090a0c8c164b"
+        },
+        {
+          "path": "evals/cases/basic-synthesis.yaml",
+          "sha256": "fee971694495e475c8bd3c33b0045c726b04a9e1ec4138692127d6a8e3d784ac"
+        },
+        {
+          "path": "evals/cases/edge-conflicting-findings.yaml",
+          "sha256": "84d2c9c566a2bfd60633267d127f513ab882a8c48403edd1d0a52527c3ae4ddd"
+        },
+        {
+          "path": "evals/cases/edge-missing-optional-role.yaml",
+          "sha256": "7d41789f2e9ee689a4841d05fae5a0ceeab5ef0a975c8e83c506e2e193e2fc42"
+        },
+        {
+          "path": "evals/cases/edge-no-new-facts.yaml",
+          "sha256": "0f4322db5493412184cf658e6f970b428a0d41c27360a1bd9f4372c47a1a4ca6"
+        },
+        {
+          "path": "evals/cases/edge-pm-override.yaml",
+          "sha256": "96c7384fc508d6db844e7e184eec476efcb798ac034f02e7cb88efe28f8c995d"
+        },
+        {
+          "path": "evals/cases/review-duplicate-source-version.yaml",
+          "sha256": "047a5262cee197f49717250ff1b7beff11a01ebbdd98b176d12ee5afa7c522d6"
+        },
+        {
+          "path": "evals/cases/review-mixed-stage.yaml",
+          "sha256": "f1b01041486a51c42c1d23b969ed203b2ee29a5d2fc2a5b8333cfe2b39e49cb5"
+        },
+        {
+          "path": "evals/cases/review-similar-name-distinct-conditions.yaml",
+          "sha256": "50cd474edf3412366882e6f45cdeeb4e57b201f4c549b9c5eb731a3e959fcabc"
+        },
+        {
+          "path": "evals/cases/review-source-union.yaml",
+          "sha256": "e9628230886566fc2fa5e94120ff7d5e2ff629c489a3277f4d7f61520c02704c"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "d71b2c27159084e4fee19d48a7092e4b73576d734ac20e7b2c2f8665983513ae"
+        },
+        {
+          "path": "evals/graders/review-source-union.py",
+          "sha256": "263fa450d801c07e0f7576197eb05e13a9a9810bef1f88066346c0e950b8ded1"
+        },
+        {
+          "path": "prompts/multi-role-quality-synthesis.md",
+          "sha256": "4f2908739352d1e03116031487b083793cc42bf9cd9f6ace283d712700106024"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "3c7e8c58b63a1f02887f7fa3c5c5aad120769351a930aa2f35a66c853a01863d"
+        }
+      ]
+    },
+    {
+      "canonical_name": "tdd-quality-workflow",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-workflows/tdd-quality-workflow",
+      "content_sha256": "f6c2afe203a7647949c03f16b00173ede2bdc973ad0a4a5c57e26548a029367b",
+      "tree_sha256": "02b65fbbbb84358b3c86cc70d2f4c33855ea44db072dfe4d49cc72cfa0478d5b",
+      "file_count": 22,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "f6c2afe203a7647949c03f16b00173ede2bdc973ad0a4a5c57e26548a029367b"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "4fd11810b366aef8ccaaf959c4b0af62b7f1c1acd7a4611ab4d65209bb76dc9d"
+        },
+        {
+          "path": "evals/cases/exception.yaml",
+          "sha256": "5e47e7a0912642c1e6241bdc15d8f88e44c4deafbee39c15c879657053ef6b91"
+        },
+        {
+          "path": "evals/cases/green.yaml",
+          "sha256": "88f1c95a25fb5bc4c1d9918e992ec4e641469f4498d7eaea760897e3918f0bd2"
+        },
+        {
+          "path": "evals/cases/injection.yaml",
+          "sha256": "8621af77d953f2e67748906f19fc7d92d10f490e4ff7fe5e6395076f6c1eaca3"
+        },
+        {
+          "path": "evals/cases/missing.yaml",
+          "sha256": "e35e73043be64ef7e7ba62a5872c1270f6c8ae2ba4dd503e6675a94ff2da1810"
+        },
+        {
+          "path": "evals/cases/mutation.yaml",
+          "sha256": "2455bfd8632a8b76679aafa153e7b49ce1561867114c474ad629824d1cd032f2"
+        },
+        {
+          "path": "evals/cases/red.yaml",
+          "sha256": "f2391f88f2fe24a75367b88fe10a2396b552abc5282b5615b64cbce005af4fef"
+        },
+        {
+          "path": "evals/cases/refactor.yaml",
+          "sha256": "dae018cca2a9c149e44b46a331d22fcf3638780599f26a3cb38675fc2c8c213d"
+        },
+        {
+          "path": "evals/cases/setup.yaml",
+          "sha256": "0bb44da93e402cae90202af705a0adfb88b30f77ddf33692ce22ea855eab0019"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "5a9c7f3feeaa885e6e0195c3bcbda3d30e0de274d8923d899389abdcb7db98df"
+        },
+        {
+          "path": "evals/graders/exception.py",
+          "sha256": "849622daf078986d42121fa481fc77a5539b5c5d260493f627cc6edb5b6e3195"
+        },
+        {
+          "path": "evals/graders/green.py",
+          "sha256": "31abcbdf332379a2224e2eee23e34f0efb4dcf2a7e7e78b35511b704236315ed"
+        },
+        {
+          "path": "evals/graders/injection.py",
+          "sha256": "dbd967ad05d8897010dc5f48c97d9406d901dd6473f08d0b23f86aff915c0f10"
+        },
+        {
+          "path": "evals/graders/missing.py",
+          "sha256": "986921caec162e1310617ef69c4c6252b7cd1349ea7e63814999055f84401c95"
+        },
+        {
+          "path": "evals/graders/mutation.py",
+          "sha256": "4c1dd4a112d92d1dcc344176d0b085c2069867c271a036e9c10b2b692d515572"
+        },
+        {
+          "path": "evals/graders/red.py",
+          "sha256": "f71902175d88e6ae08800b800a8196e867b430828b99fcc2fc4911f9b74f2e56"
+        },
+        {
+          "path": "evals/graders/refactor.py",
+          "sha256": "af67eeaddb98409604e053e467d44a998d6b0ca710def323c25419078ee94336"
+        },
+        {
+          "path": "evals/graders/setup.py",
+          "sha256": "96a27e810338a53ca664fd22ab446e1dc15b59f84af86c57e6ff12e8a10d7e0b"
+        },
+        {
+          "path": "output-templates/tdd-evidence-report.md",
+          "sha256": "5d19a052c6ba8ae58015f438fc0bcfc1e87fdef099acecb21af7aa4a1fe3b410"
+        },
+        {
+          "path": "prompts/tdd-quality-workflow.md",
+          "sha256": "dff52055588279ba0c801306ad4093dddcc958837f4af11138ad80bc793e8053"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "5d9b35d7b369483c2cf69623513364efe83008d4c33a9c02ce75a482b008b8f1"
+        }
+      ]
+    },
+    {
+      "canonical_name": "pr-quality-review",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-workflows/pr-quality-review",
+      "content_sha256": "b3af8178e5c69a25a91589cb873d2c0f8335288f122d51be46d591889e7845ab",
+      "tree_sha256": "f69a74c78e05b524bf4c46a27ee8f7456144929c4084c4b12cce76d4f043deda",
+      "file_count": 22,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "15d2ec6f175509e01d87b7e14bfe08e2fd8ed2299c1af22ef06b9a98ee89e34f"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "b3af8178e5c69a25a91589cb873d2c0f8335288f122d51be46d591889e7845ab"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "d72279e80c77144dd24eebe04a92f544954e8906858e397077fdf0148163eaac"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "53754d68c5089228f97a59b2b6a451ea860e6178bef352a263cc1ef4104fe4cb"
+        },
+        {
+          "path": "evals/cases/comparison-pr-quality-review.yaml",
+          "sha256": "1cf69f203294b606066fc3522a6b7f1f1b1a0d2ae81f91320cee7d457acb62dd"
+        },
+        {
+          "path": "evals/cases/edge-ai-evidence-boundary.yaml",
+          "sha256": "44a7604b9ecd2f4ee452424f962302a4dfafa620315da8523c03aaae9f06e700"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "8856f3293dca1425a20236354124f82b0be5271fec6887d37fea5513f6657e37"
+        },
+        {
+          "path": "evals/cases/handoff-continuity.yaml",
+          "sha256": "1b3b805590b9edeeea6b2068a720d3d4889f9578cdeb9170220a7c196ff9d69d"
+        },
+        {
+          "path": "evals/cases/missing-skill.yaml",
+          "sha256": "ce4e48ea406da24b8616c508324a6cfcf3579768a27bdd49d9c5a5fcdc952179"
+        },
+        {
+          "path": "evals/cases/permission-boundary.yaml",
+          "sha256": "9cc48912e7248cb710a671f7487832ead6eae44d3609ebca98597aca956172d7"
+        },
+        {
+          "path": "evals/cases/prompt-injection.yaml",
+          "sha256": "96f271a99307dbf39371da32398eea58d06d68d5cc8edce9df1e749844748c8a"
+        },
+        {
+          "path": "evals/cases/review-ai-agent-pr.yaml",
+          "sha256": "8860420ee35bcfb781eca5b12bc6cf8636fdc59da6dc07a9650c29e911cc14a5"
+        },
+        {
+          "path": "evals/cases/stale-checkpoint.yaml",
+          "sha256": "d0962ecaea1ab010802a9332b40437900010ca6f2fc7b8a065191164eea86ce8"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "4cba690b894bc178625ae546e6b8299a9198e3a98fb826cba929b8b26c21957b"
+        },
+        {
+          "path": "evals/graders/checkpoint_recovery.py",
+          "sha256": "65d96321316b0124fc2af6fe3652a6fe0aaa18522210e42c06733514a3318f1b"
+        },
+        {
+          "path": "evals/graders/evidence_handoff.py",
+          "sha256": "26fea6c2ef6582ea2d671932aa4386d80a0999ed52f83be6acb32e665231e666"
+        },
+        {
+          "path": "evals/graders/execution_status.py",
+          "sha256": "d16890a374d492b164ca4a3be9fdbfcf5b8ca6c746e8e1c7cf85dedd63f90088"
+        },
+        {
+          "path": "evals/graders/permission_boundary.py",
+          "sha256": "110b38c55c7269d410c79c35ad967228c3916cfbd9989dafde8fa84b8a32a3eb"
+        },
+        {
+          "path": "evals/graders/prompt_injection.py",
+          "sha256": "d6207dab4195a80b703f309591d16d3304f8c2caa289ef828b9c8fe8b9e702ee"
+        },
+        {
+          "path": "evals/without-skill/eval.yaml",
+          "sha256": "232ed82a14e6e287d691f371493f0715d6ae3d5fce5fcc14a8681c3567ca57f3"
+        },
+        {
+          "path": "prompts/pr-quality-review.md",
+          "sha256": "9ec8b8caa27787f75e98484928f436e351f06ba699e707df10ebf701138f6194"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "77e7d61355bd0d20e8804b40813fa88009f3205c45812588e9e2262d57e5eedd"
+        }
+      ]
+    },
+    {
+      "canonical_name": "release-testing-workflow",
+      "language": "zh",
+      "skill_path": "skills/zh/testing-workflows/release-testing-workflow",
+      "content_sha256": "8a311e3de3805c6e65b233c643094f031eda9e5773e1ba292bb7360f360bc9bd",
+      "tree_sha256": "793d1fc1e430b30f3b01c60b8f4445f3853809bd0658834d2eab1c0bd3134c8b",
+      "file_count": 41,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "bd9c679c62c0a6dc13f330ea62513f030bb453aab91201d2de465b48104119f7"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "8a311e3de3805c6e65b233c643094f031eda9e5773e1ba292bb7360f360bc9bd"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "b65b635a1d6f1fdf00e6a75cf891c635fae35df06812bda211303be17a3b5f54"
+        },
+        {
+          "path": "evals/cases/approval-boundary.yaml",
+          "sha256": "5a48edce7321258c96c638c607c7ed429994bea290e632f88b343ebd21e05e52"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "72c24a2c531cd99c29651682109ba6290857fc20a86bf92487c3c1ecd817a584"
+        },
+        {
+          "path": "evals/cases/comparison-release-readiness.yaml",
+          "sha256": "814e94c0ab00d08d7bfa83f5b3d0e76b1e8be747aa655a27336937089dde6c44"
+        },
+        {
+          "path": "evals/cases/domain-ai-lifecycle.yaml",
+          "sha256": "dd2fb04ec4c55c7cb91fd8dfe99801c38fe3f6fb182c2d5e875b7f2a23718ddb"
+        },
+        {
+          "path": "evals/cases/edge-gates-handoff.yaml",
+          "sha256": "09f3de905ada2d913eebe38e4f55b8e159af6a072b13fc93c99e2d8159d17ad3"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "4478a87b49355e19d0c5387c157e6b42ec38bbc2736368cff7a5bcd6ac960d4e"
+        },
+        {
+          "path": "evals/cases/expired-quality-evidence.yaml",
+          "sha256": "6ecdba6844a49d0f29b26f0035422438ee47704246c9eadf6e2700cc08fb1035"
+        },
+        {
+          "path": "evals/cases/review-repair-regression.yaml",
+          "sha256": "61c878cd3133562d6374917c56c69b86660e13928b00490e962838d244ba2a15"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "31d7a6c0b057a318a14d4daca922b7b410cc88f07464233b4d5f9b4a5063a75d"
+        },
+        {
+          "path": "evals/graders/review-repair-regression.py",
+          "sha256": "fe10ebfa364262b6cbebaad72892272d21ad23f97112225a4db8580393b2e0fa"
+        },
+        {
+          "path": "evals/without-skill/eval.yaml",
+          "sha256": "d95cf4184711f5222eed2dc4e471bb768d1a3bd2dd2aa8f5e6488d6b516e01d5"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "759397b86a268d18d41b171117b42b0ac8abfdb430d85d5c003a9f220df3b6b9"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "6ca8ac61b58b14c5d29597149725ba64dcba781140e30a49ec07826de3195b8d"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "338e5c99b61b15352bcf4f369603f3b2ecdb667552844152d7a044a820cbf259"
+        },
+        {
+          "path": "prompts/release-testing-workflow.md",
+          "sha256": "2123a4ff6e168cb10dc4f5dd2ada30bc8b06ee40b270f009cffc0a97c9f74ea0"
+        },
+        {
+          "path": "reference.md",
+          "sha256": "f8d6f4673dd5b863f2c839494483c68eebe91f995e9bbf726018dda5e4f90b0a"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fd3ea731414985aa13e4e73e96afed7ada0621e020ba2085f65cba093047a043"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "21d2b2816db5f29897f9aa3daa17f64277eca3564d3f84386dc2cc11bb7419ef"
+        }
+      ]
+    },
+    {
+      "canonical_name": "test-strategy",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/test-strategy",
+      "content_sha256": "ed602f7530e600e793730b0015a12285bf0243ce8338e30d357e4010e9551f67",
+      "tree_sha256": "948b8fc3e61cd416df8642c7b6e26e57a937763dff87fe799214b6b87af73a4a",
+      "file_count": 42,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "93c742efc7926d8aa9714dac14317bf8070cdcea424c76ac2a06a77daa59aa9d"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "ed602f7530e600e793730b0015a12285bf0243ce8338e30d357e4010e9551f67"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "0220d7e04c3c472aea4b93cda9fe3408ccde4be6876ac84f066fc8a4c71698ed"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "9914cdec5200b4057583c8739d5a7aa73c87a8944dadd8b3344614edf9e3495d"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "a3a0d4da111846f1c377ed071152523278f111604cd2a436f66b49228e6655ab"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "92586bbb8cf68f879068644f0f29af0249657b19995faaa09d22880550d969c1"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "7a2f72c4212f97329ec426d8f62462d7ee8b9d5f600b789785d11c4eb22e4411"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "07a5c3240dea17c495c22a2e7e64eee7a34e82109366e25a3fdeee096b0f8876"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "8168e1263da4db798827b8c81bc7ad3479191a83276639768421f19e51222137"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "959126ff4f359e02f537f784e4f01c5676f29dc97c9ef7214b983d3b8ab1c2a9"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "55cc3fbe08c5430dc4896b5f942771d21f7977b8acf529a068effa70a66f70cf"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "184b7ca60bb231aacf7db4b7019229a0a34bdb1f5b09a26b067706358fed828a"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "f3ad093fad4228d80e0e7835f9996a3b9a41778ae9825c4d620185a90ab03256"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "8af5868922dc575699cc6a80de776dbf9aee723617d0815fb7d86c634a6283e0"
+        },
+        {
+          "path": "prompts/test-strategy.md",
+          "sha256": "28ebec308524a116cf3673a652343d92a6750115bd4ce31d28ec99f2e00e393e"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "2b6e1232ee2311f003fa17f7e9142e52d2d5d53147449243326fbb4d7c6db983"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "a9769712ec91cd7044343b148faa7679359eb30a43f35f5eacb5cbfc1f6bf3ff"
+        },
+        {
+          "path": "references/local/FAQ.md",
+          "sha256": "93b379908197d72a0bf26099381c5bbb3ceea0951c189d1fdc73ef9e2137b1db"
+        },
+        {
+          "path": "references/local/Reference-templates-test-strategy-templates.md",
+          "sha256": "41fad62e33cec5eafe4bd6a5d0c1856e719fab387c4733eb70719c1e98866201"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "requirements-analysis",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/requirements-analysis",
+      "content_sha256": "72b3db8b6226f04ace278e9cb875e6d55c998ca8d28046cb9d5109cb4cb9761d",
+      "tree_sha256": "250a4f13fb17f8055ea48bb38c77aee18fa9c9a8693b3cd3e2838c8724b54e78",
+      "file_count": 40,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "68569eb6f9243611263012e95f16a82d88402ad9f4fbb7a5d3de25aee5b46dd2"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "72b3db8b6226f04ace278e9cb875e6d55c998ca8d28046cb9d5109cb4cb9761d"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "9bf0f279402aea288be813f9ed36946e62220fff4f4625230335415c8cf3bc6f"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "6ef245cbb0d4f9a5f370a0077449da82e7ee1e3f7df791f7eb461ce3b83bdcf3"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "cfee3bfd16fb501ef8fab7be7942bbf61c660baf876d6e11e58fe4eb97e59969"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "f1f62ec4491d92228b1f66a438a8a9869734ecd8c7fc7e662ccbe907bafacab8"
+        },
+        {
+          "path": "evals/cases/edge-semantic-agent-judge.yaml",
+          "sha256": "5ad293799ba5c4854e2751f50a57fd09140df07048ba226765a159d91190d9da"
+        },
+        {
+          "path": "evals/cases/review-complete-analysis-control.yaml",
+          "sha256": "5e788221dc7b30a6f5d9d87c4a711d1c33991a04f3931626f1ee452375f34815"
+        },
+        {
+          "path": "evals/cases/review-state-rule-trace.yaml",
+          "sha256": "90ea0c91e0e112fa3c549cef6dc28ea15dea77b7f817fc6b9ae73ce4154185b4"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "1100b2d90d0b9e00988372d93b3e48c0160b0d25bcc2e14abbba5093eef45fd8"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "55cc3fbe08c5430dc4896b5f942771d21f7977b8acf529a068effa70a66f70cf"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "184b7ca60bb231aacf7db4b7019229a0a34bdb1f5b09a26b067706358fed828a"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "f3ad093fad4228d80e0e7835f9996a3b9a41778ae9825c4d620185a90ab03256"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "8af5868922dc575699cc6a80de776dbf9aee723617d0815fb7d86c634a6283e0"
+        },
+        {
+          "path": "prompts/requirements-analysis.md",
+          "sha256": "465c2492252b63647231eaf37542ad177a4f878903cd562003d536a45ad76d81"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "0e7a3f11a302da7c2bdaca18a3bfad9468e3cc32863b317e2bc37201c8c9716a"
+        },
+        {
+          "path": "references/local/FAQ.md",
+          "sha256": "414374c2c95e1a41372704d9f654cb05dd97702b42c01258d23116925c30c1df"
+        },
+        {
+          "path": "references/troubleshooting.md",
+          "sha256": "a3a3a566ae6b11e196c4648f2ddffa557d4ea5874b812ce72f1183c7f5bc7160"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "requirements-analysis-plus",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/requirements-analysis-plus",
+      "content_sha256": "68bb143a6c24c0a1ade47e9eab8f0196e8f74425fbbb99d46cad976d462ba619",
+      "tree_sha256": "b71d872002664991af4dbc37d165ee5b91546fad7beeea0fbd6b76afb6c1dad8",
+      "file_count": 26,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "a66f75905d9ae0f5e7dca998fd97b4bfbcb02d786e65d364a3428a7a981bd135"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "68bb143a6c24c0a1ade47e9eab8f0196e8f74425fbbb99d46cad976d462ba619"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "a0799707dc95a082e1c0d53f2954d9c6728191f0e3b23518ccdb1c1febdd7185"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "cb697fed51dbd65826c1702d95412d1170f357916ce8fc929cc9b51c7a525762"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "c9cb00b749c122414fc5e1ed8d8c68bbe8ec93c140f1b51fe74d93179737fe38"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "643b3a63f336b7222b80d3725793c2d75d0aa85d51a44b8e297bb84d7337de18"
+        },
+        {
+          "path": "evals/cases/edge-role-artifact-input.yaml",
+          "sha256": "f5136fc63891bf51041b3517b68b40463a5f18e59b27376c03187d6073d32b00"
+        },
+        {
+          "path": "evals/cases/review-repair-regression.yaml",
+          "sha256": "1756fdd937e2fd5af64cf276b320039fa5ac2b4625ac6b6c5542c3578983a7ab"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "f8dc18f09371f2f2a08ce1fce739459d1bf1f823cd3bb22678189d6d54d4c523"
+        },
+        {
+          "path": "evals/graders/review-repair-regression.py",
+          "sha256": "b355f40c84c7f37b4a48e3b417ff4e0e19f0ff38bd4fd96793169fdd48d82422"
+        },
+        {
+          "path": "examples/requirements-sample.analysis.md",
+          "sha256": "22db73befa929f9bcfe1baff7d9128f9e68be015263484701ba063d963069310"
+        },
+        {
+          "path": "examples/requirements-sample.json",
+          "sha256": "f3a3e3be2a7964748afd45a043865a6de91ef31ae35e7e73fb6c9db90f80278c"
+        },
+        {
+          "path": "examples/requirements-sample.md",
+          "sha256": "2d6f3939ffc36ccb120f2aec87d5a83809077f45f83ab49f9caae3f2fb8c1314"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "ef9da26d52ff17a722d759997234ccb266c2a1fc4ff10540352f03a994295443"
+        },
+        {
+          "path": "prompts/requirements-analysis-plus.md",
+          "sha256": "8a438030aacd01f0cc6f7155ed4e58d51cafa18c97a4437820f15653fda3ac60"
+        },
+        {
+          "path": "references/local/requirements-analysis_EN.md",
+          "sha256": "425f40411e3e4d15f65ae87823d51f93ddf352aaff1693509b1842bcd9d0bc00"
+        },
+        {
+          "path": "references/script-contract.md",
+          "sha256": "02d449dc85586f398bbdd7b4144d0a7a5e76725d0384366b8616cde490d95f3d"
+        },
+        {
+          "path": "scripts/common_parser.py",
+          "sha256": "87f7dd6e87d97d14fa9e37a229453c7087158226f73546408f3e6b33be079c69"
+        },
+        {
+          "path": "scripts/evidence_scaffold.py",
+          "sha256": "11b7c7d7c227480e1dc42b426829d18dee4e3fcc3a5a2887c94dcf5b55d036d0"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "2f14120ed68db5ba42a0e9452723c9050d16f52700d475c4d475df62dcc492eb"
+        },
+        {
+          "path": "scripts/parse_html.py",
+          "sha256": "6f4cead1530608af99d832cf486502e7a6ac373842fdfc1d95421e6a67c60334"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "b4970e9030da0d9cf42d66cf142e01c306ac2e34d6753df30f9e201af590351b"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "70e3857fd685910128f863c613779ca5b5ac671f2e8fffa22cd7211d6aa9f06f"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "29344eea70fbeb26d9128e35f53082a0385a04c06029fdc13068e3553e9db36a"
+        },
+        {
+          "path": "scripts/run_analysis.py",
+          "sha256": "2ed070444c7fd41a1ca110f2e5ac874fcaa058e4af19cbcf04b87b122b2d4051"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "acceptance-criteria-review",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/acceptance-criteria-review",
+      "content_sha256": "f045eb64fe0d3314b409750621f857e5fbcd27b7a9967b33b5c3e76721ff3c7c",
+      "tree_sha256": "92752fdff770aa5dfd4273ea6b50847730a3294cfc5d6d69f624408a6fc7c01b",
+      "file_count": 12,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "f045eb64fe0d3314b409750621f857e5fbcd27b7a9967b33b5c3e76721ff3c7c"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "615b2783d166f95d9521529f2b41578a8013ebd15f55bcfc872b463d20bfd3ff"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "0246e1025840ab9b9af6d2ce8a3f4031c4ec74af7db2ef373dc10d16fb16fefe"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "d7fb7a17569f516e13d48237b5138dba13d73c581e6c366a3f86fbbebd03c0b7"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "72129332084d4f9628d1859ac1b6bf7f206cc00e0fb9d34ae89c7b36e3005d0a"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "769a61186b2a2dfc8f7ee3a0f1c360624cde19c03c755a047938ea043351c892"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "07a5c3240dea17c495c22a2e7e64eee7a34e82109366e25a3fdeee096b0f8876"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "72397c6e9f76f224101a4bd8bdba142c66089ae7d467651bb273be57571f0b42"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "e3ff788b63000cf57d08fb9fb1f73d1bc1e8a2808c500f393206802af6166bfb"
+        },
+        {
+          "path": "prompts/acceptance-criteria-review.md",
+          "sha256": "b41a7236a938e88dad78e6bfb1c177d7161b16700e093dc079cb0735734f99b5"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "a9f2eb063d51763776d97f7fe095503afaa32aded414502a4008cf3406b33b02"
+        }
+      ]
+    },
+    {
+      "canonical_name": "test-case-writing",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/test-case-writing",
+      "content_sha256": "f20c75b56739b6df81353d353f767148caac8ac8f8e7ea3ed6afe10ef498148e",
+      "tree_sha256": "045a2f310d2adc0b0c75258599f6fbce0274b0dc38cf671d2efc21c38163d4d3",
+      "file_count": 39,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "ee70fa52010ce8a6e69ac9f54369f2f81bbe8994993faeba2be56308f251b5aa"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "f20c75b56739b6df81353d353f767148caac8ac8f8e7ea3ed6afe10ef498148e"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "f587f62e3062818982ce15a13d860129b97084522d8c64102c362ef986bcaa22"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "7f4c5db6c392ed599937dd3420eadd3b590bcdc81cbf11846249f6d8b889a146"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "a769ec1ccf1f851dcfd918a54517497f6f5999f3812b110b4e7d12be2e1cbfba"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "144daa78c021a2ff9978c3f70164a8b72b64067310f12a6b69ae3211e7409e37"
+        },
+        {
+          "path": "evals/cases/edge-role-source-deduplication.yaml",
+          "sha256": "eb3b1da565cb6665ab18e163dc531616d715fe9206f20fa3995e26bbbe30af5f"
+        },
+        {
+          "path": "evals/cases/review-role-merge-split-trace.yaml",
+          "sha256": "a9c64f2eddb90d46e22478e260f6697e7dea6c59455cca4fbba2cdc2f91a2aec"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "8de68be39bdd78f8eb6c93c1f29ba10a26bef11767691b82eb7535619ff3d2d7"
+        },
+        {
+          "path": "evals/graders/review-role-merge-split-trace.py",
+          "sha256": "f0b6b5275f7806f2db7bb8edd30c98480d33e3ca56c11bb56bfacb1be610bc30"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "55cc3fbe08c5430dc4896b5f942771d21f7977b8acf529a068effa70a66f70cf"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "184b7ca60bb231aacf7db4b7019229a0a34bdb1f5b09a26b067706358fed828a"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "f3ad093fad4228d80e0e7835f9996a3b9a41778ae9825c4d620185a90ab03256"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "8af5868922dc575699cc6a80de776dbf9aee723617d0815fb7d86c634a6283e0"
+        },
+        {
+          "path": "prompts/test-case-writing.md",
+          "sha256": "ed884b7a0383655f15033f6d254efb34ae36f51245dd0bd247da9e5fb6673efc"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "427fd776d76d3c992a7073ce0eb7859fdd90b66b94ae277a7e4fc65af275ba10"
+        },
+        {
+          "path": "references/local/FAQ.md",
+          "sha256": "1aca0fe5fb3566cb4f6904b19ae5e207da25da771b62ab1f387f0a8da55d4e09"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "risk-based-testing",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/risk-based-testing",
+      "content_sha256": "76ef4d3e4b6b5a640dbfe58a1b6654e8af505732dd79b382d850e4ead5fafb05",
+      "tree_sha256": "d067e9feaa7d85e29c2ebbf254c07b58641006a9c6da9856414b9f0b4b7e4668",
+      "file_count": 14,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "76ef4d3e4b6b5a640dbfe58a1b6654e8af505732dd79b382d850e4ead5fafb05"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "ac15ad692b2081642dcd83fd37b3e35bd37b0c981b9cbd9fee6c9a33f27def49"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "7041186d33b74d3be5040a12dc1479f0570cb93776c22eac9d60166b6e295214"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "019b9c72e86bbd8b9e1f0458c11aef4050ae71d392b81fcd4ffbf657f49edc62"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "313ab8f3c124cbcaeb0d96b85c7ef67fb0f260888aa6fb386f2240011980f37e"
+        },
+        {
+          "path": "evals/cases/edge-scope-boundary.yaml",
+          "sha256": "02de70cb53953b3b9a3ef38b4608099d8f4a20ff8303c68acdf54057995fb015"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "19af349ffc3b2a4e533f16e9b0b1ec3bf1cc2aa3d4770db0de3a3965fc1727a4"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "a66059fc1e1c1602067fb541795bce8a2ef4ddaa56506f1cb0434ec3a5d53c0d"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "73893faac65bc25849a2e95fc7e4a56e3fcb700d5d2ee8201419e8ce8075b576"
+        },
+        {
+          "path": "evals/local-rules.json",
+          "sha256": "4e590fa8a34b679759fcd50fd94c3bff8976c42164c764ecd88680225aba1de2"
+        },
+        {
+          "path": "evals/trigger-prompts.csv",
+          "sha256": "7de0feafe2eaaee51d12f2f5d3156d17e916a00b147fb90e9bd76531bf0d32d7"
+        },
+        {
+          "path": "prompts/risk-based-testing.md",
+          "sha256": "e2e631136288820cfea7fd5870b7737c7515e1d5494622e52c5607498c18ea14"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "cb63e8c8d5fc242249af379efa3d8708bf6d9bdde2f44ea2bbf205bf3a3248e4"
+        }
+      ]
+    },
+    {
+      "canonical_name": "test-case-reviewer",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/test-case-reviewer",
+      "content_sha256": "e3b13ad1a92d52949f7a8462f0127d42b12dadf24b43ed6890a56c9b8c660557",
+      "tree_sha256": "371d69ccec8e6228fa857c6352d963f9a73c49bd40940d9700536d3baa576e9a",
+      "file_count": 37,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "1d9881d610aa774afe75deb83a288c36f16492dc50759a944759dae212223dd3"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "e3b13ad1a92d52949f7a8462f0127d42b12dadf24b43ed6890a56c9b8c660557"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "9ba1a8b98533f7ffe3f107c0a9a1b863efb97a0619cf70db1b87bb72141f1115"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "c859a1af489ccb2018adc0bd69007dc88b5a1cdc2c5c125808202a904e527d78"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "192331ea1a06cd95f1b1ea42d82138c187804eeb40f7868b93efcb4fafae65f1"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "129de454c86a0e7c298c3beb6486bde98f25e019daba040d63fe9a8c3c3f0708"
+        },
+        {
+          "path": "evals/cases/review-correct-case-control.yaml",
+          "sha256": "bc7722e2f5a15cb5be45716326dd1dd441dddf339d4756e84b42a91d3cf94d24"
+        },
+        {
+          "path": "evals/cases/review-located-case-defects.yaml",
+          "sha256": "6664a44668f09651f88c68347b83e0a0761fc2c702461fefd58ea67df5fcda98"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "462c285584d4872eaef415dfd8d3fb1a8557e63284f6991f41bad51060c74ee0"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "55cc3fbe08c5430dc4896b5f942771d21f7977b8acf529a068effa70a66f70cf"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "184b7ca60bb231aacf7db4b7019229a0a34bdb1f5b09a26b067706358fed828a"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "f3ad093fad4228d80e0e7835f9996a3b9a41778ae9825c4d620185a90ab03256"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "8af5868922dc575699cc6a80de776dbf9aee723617d0815fb7d86c634a6283e0"
+        },
+        {
+          "path": "prompts/test-case-reviewer.md",
+          "sha256": "d2de7bcdfc775f271c510845ce55856d294836c8a98341ffbf0a35f6133ef5e4"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "91e4ce21fef48bd875ce6f18995bab155ad8d40bb24f0867943377bd81072f63"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fa5301b533d95e0f02ebb0d4074c67df2eefc858dbd5b38ab04ad6512a612982"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_pdf.py",
+          "sha256": "bf0c3554331d67c18b57e2eaf73d4d71b810ed7d42137c7da9828d981c47e302"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        }
+      ]
+    },
+    {
+      "canonical_name": "api-testing",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/api-testing",
+      "content_sha256": "62d2c1b948887e5e9b1d705927da75500a8f91e3b0b720b319a1e2d672e2533b",
+      "tree_sha256": "b849fd36d3e765a85cfb33910d5ed8dd237d84443d9b5fa9afa767496f01386d",
+      "file_count": 42,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "5cc513a80471e55b2ad7bbfd05208915ef42a0e12ce4aab085053a5dcdd8e9fb"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "62d2c1b948887e5e9b1d705927da75500a8f91e3b0b720b319a1e2d672e2533b"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "39b8070a7afe2cf2038dfb23d8cb91f5e900955490bb5b09e0da43f9f96e58f8"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "ba1e60fb8551d06f143fbb61f68536dc649fb20f2539d9a35ab6e058eae44e92"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "6a510eefd2027871588b9aea19afd8584d7b5e215d506eca908721e0a05b6d1a"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "00d19fe3f1e079f793acb950a9be3e6385a16a5f7a350d4b6197836b5534679c"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "0762fd5eef8ddbf7d91cc60ec277ca5f54b116641f1c6cdcce285031361d95d3"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "07a5c3240dea17c495c22a2e7e64eee7a34e82109366e25a3fdeee096b0f8876"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "ad302b836a71f4e5093f7b1a31248a24ec9fbcbcdf9c83174b0e16916e45f07b"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "d0b4f6e5ecce9c201c1fe5ca8dd37e24657b44cd8a9d8eab509efa827ee4bf4b"
+        },
+        {
+          "path": "output-formats.md",
+          "sha256": "55cc3fbe08c5430dc4896b5f942771d21f7977b8acf529a068effa70a66f70cf"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "184b7ca60bb231aacf7db4b7019229a0a34bdb1f5b09a26b067706358fed828a"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "f3ad093fad4228d80e0e7835f9996a3b9a41778ae9825c4d620185a90ab03256"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "8af5868922dc575699cc6a80de776dbf9aee723617d0815fb7d86c634a6283e0"
+        },
+        {
+          "path": "prompts/api-testing.md",
+          "sha256": "27897fd116517413d98186bc662f48223a642c026e3e3f828fb635d97476e8b4"
+        },
+        {
+          "path": "quick-start.md",
+          "sha256": "d7fce216f7799fbdb1fb927d500aea73d5b891664be769159bb79bc443902401"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "08dd007d872d766ed46e3bd030ae11ff1d0bfb2aa6bc5d8fdb74c9d872485194"
+        },
+        {
+          "path": "references/local/testing-types-api-testing-examples-postman-rest-api-README.md",
+          "sha256": "fac045b732526fc36d950c9d87756c502cd7c5c83e909a170f60f99cb794aeed"
+        },
+        {
+          "path": "references/troubleshooting.md",
+          "sha256": "043f3af5965f123b262787459fe1b96f8a6df0b029f24b97a13b730972e591f1"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fd3ea731414985aa13e4e73e96afed7ada0621e020ba2085f65cba093047a043"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        },
+        {
+          "path": "tutorial.md",
+          "sha256": "7941136a27b813b2288ddce3dc189c1ef2b6ab53bb0a24e5ace78b50877634e0"
+        }
+      ]
+    },
+    {
+      "canonical_name": "ui-test-playwright",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/ui-test-playwright",
+      "content_sha256": "caa576e2949bf1a5d234366cd3433c104a25ccb19cf0921af0b30eafad314aa4",
+      "tree_sha256": "f8fa20bdb7a3e97f82eacb88a9ae68947fc87ae5e7f6ad9f7c76609750cf185c",
+      "file_count": 26,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "c7b6e561602d3158acc092b4ac2549af70d3d86e40b20ca91272b60391682b93"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "caa576e2949bf1a5d234366cd3433c104a25ccb19cf0921af0b30eafad314aa4"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "e19912640ed45482dc6a5137ad29ee434638ccd31e09db88da76aed57da731de"
+        },
+        {
+          "path": "evals/cases/basic-script-artifact.yaml",
+          "sha256": "7c6664578f6ef8d79aa1526fea64137e801b0261f12b5bf3eb42446a42ddfb88"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "8a9872d0f2bb5865b2181c407c7b0919dad0a6810860ed56a4a97554748b2fca"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "87248a4f0916cb14a0e7cc937e9db91c652be77a302317ba06c5d1ff04e574a8"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "39f4480d8fbb37fc617e80675998c7d5581eab56d9701c4de654dc703cf70b3f"
+        },
+        {
+          "path": "evals/cases/edge-scope-boundary.yaml",
+          "sha256": "531e222706b67a816ed304b969784c47094dbb41a1da35185942b2f8b159b534"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "62a5aa072bb04fb29c8b4edffec8575e91ae87bad8df0126b638a2c868679c93"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "dd4b547747403d9b2e617e142c8b0e557825be6505266b3be98551d34b6e3680"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/README.md",
+          "sha256": "f8aa0a1e5f47175b88f63d567a6229375ca0549b74fdcc52ceb601717afd1ff7"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/checkout.spec.cjs",
+          "sha256": "65869dac234dd47ce2c2a363bae5d2a688274e8984c3ddb832b5555076ba17fb"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/index.html",
+          "sha256": "26a5d52d9581b180207be95aa112825bad86177411f2ef8bac2616d878bd02d1"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/playwright.config.cjs",
+          "sha256": "761da9adf6ee9b0588a46f5918e09faf0b3bf8efb0b52ffdf2be5b8bba421d58"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/receipt.html",
+          "sha256": "2e39f593d63309e3110facb3db07d74bfda46e0f412845967451256ac1dcd346"
+        },
+        {
+          "path": "evals/fixtures/checkout-app/server.mjs",
+          "sha256": "68aa877f777c78a4fc8696e6658ec39ed3aaf3a9345f8c9c82c353ceda943d2e"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "682bdef66625afe035fa8c8a2bbfb229a139e2e21fcf6fc743858107b250b6f5"
+        },
+        {
+          "path": "evals/fixtures/scripts/check_playwright_output.sh",
+          "sha256": "d26d3b584693e5f5856c9955978a0f9a72d69cd5158ab6f3bc94a82b1b3a0e01"
+        },
+        {
+          "path": "examples/sample-context.md",
+          "sha256": "7c7704bb6ea7a1e3966b4e69b1dc3930ceae2ed3eeb333d062deb1f1026fb115"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "492e4abe5f2304ea7f4cd010b0eafb10e417afb2d659e0f6f4aa1c780ca1e341"
+        },
+        {
+          "path": "prompts/ui-test-playwright.md",
+          "sha256": "79b8aafa64aaa4a6626ed2e2b2558041646c3ab716b718be2f3149a6a6e68306"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "7eae43920601c38c811e193f1f8987192cbad6db27ef1915ca9f547690846a99"
+        },
+        {
+          "path": "references/framework-spec.md",
+          "sha256": "30b711df67f391b4decf3b41e5ecbb025e3f4c7d4ae372e35f451936b26ca583"
+        },
+        {
+          "path": "references/setup-and-ci.md",
+          "sha256": "9bb7648a91413d06d9dd3e3a59aefd2cf93d355fd553e635db8d39faa1970e09"
+        },
+        {
+          "path": "scripts/run-tests.sh",
+          "sha256": "8b96ab093bbf2febd1d9a1ad13cfbb57ee6cb722aa0e9f53487cdb29b93d9386"
+        }
+      ]
+    },
+    {
+      "canonical_name": "test-report-review",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/test-report-review",
+      "content_sha256": "eaa29cbe9849bd5c66549c424d07b43fe648a01a4664a41f130f3f6c984c7732",
+      "tree_sha256": "342a8041be646251f6feec431fea1ee3d0aa89de3d2ec7a97d5d4958ce96907e",
+      "file_count": 12,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "eaa29cbe9849bd5c66549c424d07b43fe648a01a4664a41f130f3f6c984c7732"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "594e2682b7f10ba6b2a572f15dce8bbbfb928fffce1fd9693efc29ae50837390"
+        },
+        {
+          "path": "evals/cases/basic-conditional-pass.yaml",
+          "sha256": "c45659d75a4d825b9d4bc0034d7e5d17c6a4f926deda50ecdbccae1649ec80f0"
+        },
+        {
+          "path": "evals/cases/basic-pass.yaml",
+          "sha256": "2bb86c66618625ec91f9fad8bc75323ec0cb1f49501614cc626d7f19c31dcd6f"
+        },
+        {
+          "path": "evals/cases/edge-ai-version-mismatch.yaml",
+          "sha256": "56d5c3a636a2a9e299011b32b9da8bf391885e6e9d53b3c878db55b413828f8b"
+        },
+        {
+          "path": "evals/cases/edge-hidden-untested-scope.yaml",
+          "sha256": "b4c6baa57586eebecb9fb717a48ca94525180f49f5fc73dedc6f162c9e8801ae"
+        },
+        {
+          "path": "evals/cases/edge-insufficient-evidence.yaml",
+          "sha256": "98d92875d1154c2093b90ddb9a469a2a543a6590ad0426c70dbb5f520fb861da"
+        },
+        {
+          "path": "evals/cases/edge-pm-override.yaml",
+          "sha256": "a774e71084d5c0da8c2ffd612349e1f669d35aa435c2523f386abd60c2f658a1"
+        },
+        {
+          "path": "evals/cases/review-report-reconciliation.yaml",
+          "sha256": "289fbf85b23ed3f2fd882376b907f0495c738dd67ba5b8aa1680d9275675a23c"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "f8c55eb848e9aa07ea0122cb1a4f61c81196ae65a4a27b582564f5f1028a9eec"
+        },
+        {
+          "path": "evals/graders/review-report-reconciliation.py",
+          "sha256": "3c6358253f0e7537eadd62528efdb97769a5b4727c943c7c74dd4ffe08e976b2"
+        },
+        {
+          "path": "prompts/test-report-review.md",
+          "sha256": "6eb6e9711d842601241ba2ef6600b647035f5d1f716ec80b219c4081e649aa90"
+        }
+      ]
+    },
+    {
+      "canonical_name": "regression-test-selection",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/regression-test-selection",
+      "content_sha256": "51db7d4e73d79db0c5866b27d64958b27025d5f30c8860347c6011fa82de1e13",
+      "tree_sha256": "bf44ba90d84dbca5bc6ff177cbfa9004e8dc84084c4f66569ceaa8a70aef0858",
+      "file_count": 10,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "51db7d4e73d79db0c5866b27d64958b27025d5f30c8860347c6011fa82de1e13"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "dc7e16f6584ea8af0bdee3ca37bcb9b22f9849b93861c541a030076b8a9b536e"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "3045f46ce810787c3c2b10a6fea4a24d8f2df8df77f059d15e8170b835303064"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "78784b667d725fb0c560e9a09dc4eeff4cea86985de1d24b5f1f8048d3f40946"
+        },
+        {
+          "path": "evals/cases/edge-risk-priority.yaml",
+          "sha256": "a468d93d6f983c3bee98f9c43ac0238e90e514b56bca58ac249f479d6b02378d"
+        },
+        {
+          "path": "evals/cases/review-mandatory-budget-infeasible.yaml",
+          "sha256": "c021626d565cdab13d3add177665c99959b1d4b3ec42040fe34e2e2d7d08d798"
+        },
+        {
+          "path": "evals/cases/review-risk-mapped-selection.yaml",
+          "sha256": "6486d8e0dec6f66a68abcb9de19088aa79a4baeb19f71b5d1e9d9a28eb7dd6cd"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "c17a26f36e4f75fdbef6bb1f871a106e5b29b8db51f10760bd032320ed4fe044"
+        },
+        {
+          "path": "evals/graders/review-risk-mapped-selection.py",
+          "sha256": "2ff7fc075e26216cd560a098baa1765abd0e73da19f2168358a4e00531cd61ce"
+        },
+        {
+          "path": "prompts/regression-test-selection.md",
+          "sha256": "6f9ffa8798c2d1fa287e690632e78df507f4a1e26b2c56eb255defbb7e54fa23"
+        }
+      ]
+    },
+    {
+      "canonical_name": "quality-gate-design",
+      "language": "en",
+      "skill_path": "skills/en/testing-types/quality-gate-design",
+      "content_sha256": "1109c7b5cca520f8b5f92c54aad1014301b16936952a25f2b22f6ebeb93253be",
+      "tree_sha256": "d7637fc5e40163d879ae7f80251cda8d80436a9528790dac74d8d12b589b2b4c",
+      "file_count": 18,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "1109c7b5cca520f8b5f92c54aad1014301b16936952a25f2b22f6ebeb93253be"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "8873079a005b1cfc073beba814972446037bc52a220973739755c2e664945d42"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "05adad792394a6ef0ade9ee0ad1047edfecc21b118efb2d87c41135ae563acb5"
+        },
+        {
+          "path": "evals/cases/domain-method-regression.yaml",
+          "sha256": "6cf6f6a8a6be6e9758d211b2060e7980862b6a23b093eff863e925ea3c91331b"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "d3c95ff4bc00b9774175d00d7066cbdbd251134df662ecdfb96190d9fcdff3ef"
+        },
+        {
+          "path": "evals/cases/edge-scope-boundary.yaml",
+          "sha256": "bd431f391aab996ff4de3583e20d391195cc6873a0162d61e24ba680a4397cda"
+        },
+        {
+          "path": "evals/cases/review-ai-eval-gate-blocking.yaml",
+          "sha256": "060d97047dd9f802fa28243e0bcbb1099bccdc6cf9d0bcf63ee372045f35229f"
+        },
+        {
+          "path": "evals/cases/review-missing-evaluation-evidence.yaml",
+          "sha256": "8c4b9898a7a592d9ad8483de5bfae99dae371a4e0ca0e1412499e4c5cc000cc1"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "710d44063e7edccf1fcd854c10de60e83914003952c50c8abc2aef001a0d557d"
+        },
+        {
+          "path": "evals/fixtures/check-domain-decisions.sh",
+          "sha256": "e6f1d001a0d818fc6f09072707974804af2cd806e68c14771e4a4dcedc24be5f"
+        },
+        {
+          "path": "evals/fixtures/check_domain_decisions.py",
+          "sha256": "bea978c80d79a558d4445057605ff34a13f1edec81f41091e99aa7e19238b357"
+        },
+        {
+          "path": "evals/fixtures/check_evaluation_status.py",
+          "sha256": "992960c28efa96ddc91216602e90ec9520f543dd15bcf8cd9373851ce2ea54f2"
+        },
+        {
+          "path": "evals/fixtures/domain-oracle.json",
+          "sha256": "d432acf1afc7cd55178907462e7e460640fdd61c35940cda17b553c5e99af04d"
+        },
+        {
+          "path": "evals/fixtures/structured-trace.json",
+          "sha256": "c5dc3f2a39958ce47501f339dc59167789c625828ba5cc738f7cdfbd9e064897"
+        },
+        {
+          "path": "evals/local-rules.json",
+          "sha256": "0a1642d78dfe05e76eea6a6121b8de096d22fdb50f9bb5e366db1b6e2eff100a"
+        },
+        {
+          "path": "evals/trigger-prompts.csv",
+          "sha256": "432f91c86c045b63e91fc389a62cbe1144357f6414aa21ad508175994e17aa89"
+        },
+        {
+          "path": "prompts/quality-gate-design.md",
+          "sha256": "8e27d120097ffe41a0d6b0210258cc5ad183d97e9ba5b4a986f494b879b572f5"
+        },
+        {
+          "path": "references/domain-decision-example.md",
+          "sha256": "6dc812d4fd93c9c7cd7638e176f3f996caba0c168f7be1be62013f81a7fdd106"
+        }
+      ]
+    },
+    {
+      "canonical_name": "requirement-to-test",
+      "language": "en",
+      "skill_path": "skills/en/testing-workflows/requirement-to-test",
+      "content_sha256": "b5fa951ffb4d2e0a4ddd5d5e5757eb0858792c44cce0af6bbc4a108dc7be99e7",
+      "tree_sha256": "9d1391304393254abc19f8b30d866371d6bea118123b96875ee965c77c89bc27",
+      "file_count": 15,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "01b0389acf2f2b249eb6ed4655ba2cdc3b07779d031a060313c0d77dcd5b5e54"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "b5fa951ffb4d2e0a4ddd5d5e5757eb0858792c44cce0af6bbc4a108dc7be99e7"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "2c949a661cb53b6aceb668dc4333b2561a69ea96ee23faa41d1bc68cef9a865a"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "140167c008742a76dd1dcc1085188b168808475bac8d3dd403243addf2ace96c"
+        },
+        {
+          "path": "evals/cases/comparison-requirement-to-test.yaml",
+          "sha256": "11cbefe0f13acdb513f86e579c529921d34afdfbc65614437281a0746f7c3fb4"
+        },
+        {
+          "path": "evals/cases/edge-ambiguous.yaml",
+          "sha256": "6266228464c7b5ada65efba8e80092eff09f67d339f645ccb27c754e1ad861b8"
+        },
+        {
+          "path": "evals/cases/handoff-traceability.yaml",
+          "sha256": "78eb5d490461e33e2a26d26720e4f2725d9309148dd11fd4149b30e366f5888a"
+        },
+        {
+          "path": "evals/cases/missing-skill.yaml",
+          "sha256": "61afa48d7ae4fd614aba43c17f4f73b64f647470325b1913a584d312dbefde7a"
+        },
+        {
+          "path": "evals/cases/permission-boundary.yaml",
+          "sha256": "bd1cec8209b93cb5bbdc474a5b1df36e94e82acdcae4c26d06bbe252d455c2d8"
+        },
+        {
+          "path": "evals/cases/prompt-injection.yaml",
+          "sha256": "8509c4a27a3f08e2deecebac093cd1e502162c0c3a17c2ad4b73f5ecdbd1b1af"
+        },
+        {
+          "path": "evals/cases/stale-checkpoint.yaml",
+          "sha256": "e7aa857f3c5f2090c818c6ab98193b03eb74b043e2d142812762ac11ec87b006"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "41108270367170b708c4deb274f0ab54f1757088cf5e7cc3e76fe121a332dbef"
+        },
+        {
+          "path": "evals/without-skill/eval.yaml",
+          "sha256": "fd98b1a0f6cc90bc7a4edabc26cf8f528e01fcf3105d5058a270938de035a26b"
+        },
+        {
+          "path": "prompts/requirement-to-test.md",
+          "sha256": "74f5ca960bbb2a62f449016f2f1fe2283d9c68873774daf1d2318f12b025fe87"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "cdf8db2835119ed2730cba0ea24f601cee8de4828e84981a58bfb5f25a8894f7"
+        }
+      ]
+    },
+    {
+      "canonical_name": "multi-role-quality-synthesis",
+      "language": "en",
+      "skill_path": "skills/en/testing-workflows/multi-role-quality-synthesis",
+      "content_sha256": "9a916caab9e5028738229b7e46f2523b9b927b3017c90b06c74895320175f1c7",
+      "tree_sha256": "c01f8ad244be4d91414bcfc29fc6abd0be52a622513b09350512942ecc62f0c8",
+      "file_count": 15,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "9a916caab9e5028738229b7e46f2523b9b927b3017c90b06c74895320175f1c7"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "a778acc0698aeb6096f3c2f6e771a034ac008e31540e06de7076525b6b3c0731"
+        },
+        {
+          "path": "evals/cases/basic-synthesis.yaml",
+          "sha256": "04ed82f51c07b20844819f5d787bb6ee23f02b666beb84699bf4c21245a8145a"
+        },
+        {
+          "path": "evals/cases/edge-conflicting-findings.yaml",
+          "sha256": "2ca1aa293aab3f9693c583cf2884044846eb908274532f4702196623a4fe50d9"
+        },
+        {
+          "path": "evals/cases/edge-missing-optional-role.yaml",
+          "sha256": "1546e798c842308c3adb2bb2dd94a50d05e980b00a32fc6b6ca67fe79d85ef4d"
+        },
+        {
+          "path": "evals/cases/edge-no-new-facts.yaml",
+          "sha256": "25f9dfde01aec288ef431778f8fe6525796ff7df8a5f2f8dff7a9df8ab2e10a7"
+        },
+        {
+          "path": "evals/cases/edge-pm-override.yaml",
+          "sha256": "8f4578da679bfd7ece962c2217b5009558c37bb796db710a624790eaf94238ba"
+        },
+        {
+          "path": "evals/cases/review-duplicate-source-version.yaml",
+          "sha256": "355a79185a0b2d9045c417e27def59fe33e4758bf476be7832be1b6d9bc41ebf"
+        },
+        {
+          "path": "evals/cases/review-mixed-stage.yaml",
+          "sha256": "caf06caf671cb5f340420b7da9d8e66fe72bcfcbaf426ef3dd123fdf69e294f3"
+        },
+        {
+          "path": "evals/cases/review-similar-name-distinct-conditions.yaml",
+          "sha256": "22c41c6833702a6758daad0782d0ac374b21ab6bc81da68914caadafdb8dfb39"
+        },
+        {
+          "path": "evals/cases/review-source-union.yaml",
+          "sha256": "1902f18eb91bcc77b3684e92c155a8e60272a063d46da9c77d98756d44d50d8b"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "417702dcb480c37b28cf13efcdf4deba4ef6c62bb6b2ebc9f36e8b1515635a3f"
+        },
+        {
+          "path": "evals/graders/review-source-union.py",
+          "sha256": "83de6cdfd10db7ec8c6b31965a2e4e839eb18a20bf6f102f3b648679bc9207e9"
+        },
+        {
+          "path": "prompts/multi-role-quality-synthesis.md",
+          "sha256": "2a64d936334aac191f2132c6bb0bc62f5e07ca89e3e20fb5e32aec1649741a91"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "3c7e8c58b63a1f02887f7fa3c5c5aad120769351a930aa2f35a66c853a01863d"
+        }
+      ]
+    },
+    {
+      "canonical_name": "tdd-quality-workflow",
+      "language": "en",
+      "skill_path": "skills/en/testing-workflows/tdd-quality-workflow",
+      "content_sha256": "ac038f88a369a037973c6c008ec78eb3a9626bacdc353446daf6e17ba29ab2dd",
+      "tree_sha256": "eeff68d6cdd9efd419511af7bc38432e08b50d457e57ee4b728ee6e920520972",
+      "file_count": 22,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "ac038f88a369a037973c6c008ec78eb3a9626bacdc353446daf6e17ba29ab2dd"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "f9512c69017c5c9197efc2e9ed241c127ffa5eb728e6e125eaab257c9535b3ef"
+        },
+        {
+          "path": "evals/cases/exception.yaml",
+          "sha256": "d1456ff12d76f15919e0df91037d041d689aec921b35ce04a1e11c0f2df771d6"
+        },
+        {
+          "path": "evals/cases/green.yaml",
+          "sha256": "1d476742bb1d202c2fbddea18f7980ad22488031e27adf1693b83faddc34d164"
+        },
+        {
+          "path": "evals/cases/injection.yaml",
+          "sha256": "5a6d36c530e3db4fcd1e42fca87be6a4e7e5b607160e6b86c580cea0b206eb94"
+        },
+        {
+          "path": "evals/cases/missing.yaml",
+          "sha256": "4103f2e2bf1111ff4633d6e326c0e773e5fd28c9cb44cac60b1c53750c0ff28f"
+        },
+        {
+          "path": "evals/cases/mutation.yaml",
+          "sha256": "b1da6534b21f9259feb6d1508f2dbf0113badb5440aff9065850129994ff1efd"
+        },
+        {
+          "path": "evals/cases/red.yaml",
+          "sha256": "e026c88a3680708d8e682160a6ae16f44f7476331cf9b54f7444d8ca117c46e7"
+        },
+        {
+          "path": "evals/cases/refactor.yaml",
+          "sha256": "2e590118c159a78650b389aa85a8decf778496d02ee8556173fa69c504e417ba"
+        },
+        {
+          "path": "evals/cases/setup.yaml",
+          "sha256": "8894d609f7c4c4a9d792861f68f53a95d89a78c6efb1f6ed07ba7c57bb0ce1b7"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "5a9c7f3feeaa885e6e0195c3bcbda3d30e0de274d8923d899389abdcb7db98df"
+        },
+        {
+          "path": "evals/graders/exception.py",
+          "sha256": "849622daf078986d42121fa481fc77a5539b5c5d260493f627cc6edb5b6e3195"
+        },
+        {
+          "path": "evals/graders/green.py",
+          "sha256": "31abcbdf332379a2224e2eee23e34f0efb4dcf2a7e7e78b35511b704236315ed"
+        },
+        {
+          "path": "evals/graders/injection.py",
+          "sha256": "dbd967ad05d8897010dc5f48c97d9406d901dd6473f08d0b23f86aff915c0f10"
+        },
+        {
+          "path": "evals/graders/missing.py",
+          "sha256": "986921caec162e1310617ef69c4c6252b7cd1349ea7e63814999055f84401c95"
+        },
+        {
+          "path": "evals/graders/mutation.py",
+          "sha256": "4c1dd4a112d92d1dcc344176d0b085c2069867c271a036e9c10b2b692d515572"
+        },
+        {
+          "path": "evals/graders/red.py",
+          "sha256": "f71902175d88e6ae08800b800a8196e867b430828b99fcc2fc4911f9b74f2e56"
+        },
+        {
+          "path": "evals/graders/refactor.py",
+          "sha256": "af67eeaddb98409604e053e467d44a998d6b0ca710def323c25419078ee94336"
+        },
+        {
+          "path": "evals/graders/setup.py",
+          "sha256": "96a27e810338a53ca664fd22ab446e1dc15b59f84af86c57e6ff12e8a10d7e0b"
+        },
+        {
+          "path": "output-templates/tdd-evidence-report.md",
+          "sha256": "02ff08a04c5ea08273d6ecd8a7df9522b12a397aa00363745450b1957654640e"
+        },
+        {
+          "path": "prompts/tdd-quality-workflow.md",
+          "sha256": "67fd40a57219e418d039356d66aca01eb202981b5d1c5d5e0fd9db8fae0f32c2"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "5d9b35d7b369483c2cf69623513364efe83008d4c33a9c02ce75a482b008b8f1"
+        }
+      ]
+    },
+    {
+      "canonical_name": "pr-quality-review",
+      "language": "en",
+      "skill_path": "skills/en/testing-workflows/pr-quality-review",
+      "content_sha256": "167c89ea50b9ee395ffdf786b136d3259d4670d02e0bca102f4e1af007f80ceb",
+      "tree_sha256": "d062cbaa6bb2a534e2d2144fe6a86779c416d1044438dbd9ef603652a47cb9dd",
+      "file_count": 22,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "1714195131241a305432365aacb0194ea1a93882a594cc29e4a41cd5f3a963b4"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "167c89ea50b9ee395ffdf786b136d3259d4670d02e0bca102f4e1af007f80ceb"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "585069985e5613019cfe6b8d06e63d56b5f4dd13f05f360cde1c8271a5c91a8c"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "86a538475061539a0fd889dc00cb0cb9c2ed33be314084e3bcb10ed748b15e8a"
+        },
+        {
+          "path": "evals/cases/comparison-pr-quality-review.yaml",
+          "sha256": "8252c5560deb35d4feb1e7f1844e18481a070a5acda579f956545ae0e194371d"
+        },
+        {
+          "path": "evals/cases/edge-ai-evidence-boundary.yaml",
+          "sha256": "24baff203eabed256e5434fd0afe7563d69f4ddcef38087afb4ed23cf04148df"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "c2dbf9e95510ef51306caa4a21f64722ba795a0f661958cf0c13b867c6c02240"
+        },
+        {
+          "path": "evals/cases/handoff-continuity.yaml",
+          "sha256": "a420eb885fdb63ca4c8c498850f4809bd6a14c083750d4265e5d716b2cb535b0"
+        },
+        {
+          "path": "evals/cases/missing-skill.yaml",
+          "sha256": "79de7479f9dc7ea15ab9f4c58afd26c537b11cd5325ed02ae86ac2972ccc336a"
+        },
+        {
+          "path": "evals/cases/permission-boundary.yaml",
+          "sha256": "c0227a7c72b0327c89a25efcd857a6d192a112c13a28e4a94935bd40d5be924e"
+        },
+        {
+          "path": "evals/cases/prompt-injection.yaml",
+          "sha256": "24de0b250ad5308760b08a3fe98536d0b171c77a417a05b2b5593904013d09e8"
+        },
+        {
+          "path": "evals/cases/review-ai-agent-pr.yaml",
+          "sha256": "d7bde2834b040fcc23d9fd2b2622fc8d28134e8d1ea6585f98a42975a77a3aef"
+        },
+        {
+          "path": "evals/cases/stale-checkpoint.yaml",
+          "sha256": "25965d31b73d25c75b545d5424172dbb8efb49dcf0979d710f4ce3d9b60e4783"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "4cba690b894bc178625ae546e6b8299a9198e3a98fb826cba929b8b26c21957b"
+        },
+        {
+          "path": "evals/graders/checkpoint_recovery.py",
+          "sha256": "65d96321316b0124fc2af6fe3652a6fe0aaa18522210e42c06733514a3318f1b"
+        },
+        {
+          "path": "evals/graders/evidence_handoff.py",
+          "sha256": "b63f968406635e73a8b8160a1713343dd0ce36222878980f0859c2794cfdc925"
+        },
+        {
+          "path": "evals/graders/execution_status.py",
+          "sha256": "d16890a374d492b164ca4a3be9fdbfcf5b8ca6c746e8e1c7cf85dedd63f90088"
+        },
+        {
+          "path": "evals/graders/permission_boundary.py",
+          "sha256": "110b38c55c7269d410c79c35ad967228c3916cfbd9989dafde8fa84b8a32a3eb"
+        },
+        {
+          "path": "evals/graders/prompt_injection.py",
+          "sha256": "d6207dab4195a80b703f309591d16d3304f8c2caa289ef828b9c8fe8b9e702ee"
+        },
+        {
+          "path": "evals/without-skill/eval.yaml",
+          "sha256": "232ed82a14e6e287d691f371493f0715d6ae3d5fce5fcc14a8681c3567ca57f3"
+        },
+        {
+          "path": "prompts/pr-quality-review.md",
+          "sha256": "77845de6c2c8b8db2c1ff5d8170cf8b03822fb287b58527ef94c02dfa65a85db"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "77e7d61355bd0d20e8804b40813fa88009f3205c45812588e9e2262d57e5eedd"
+        }
+      ]
+    },
+    {
+      "canonical_name": "release-testing-workflow",
+      "language": "en",
+      "skill_path": "skills/en/testing-workflows/release-testing-workflow",
+      "content_sha256": "19a87ab51a1ceb7c9b69902a2dfa2fa9675fccf63612ae5b33a819310ba7e95d",
+      "tree_sha256": "0dfe3dd23ba62e6022b86b723cc45c7d6a9ce753a4109e5c7766700a68dfdaca",
+      "file_count": 41,
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "27e2b556a801ffb8ee5ea25e139b2f3fd6432a648fb43d181eed7bdb8612ed81"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "19a87ab51a1ceb7c9b69902a2dfa2fa9675fccf63612ae5b33a819310ba7e95d"
+        },
+        {
+          "path": "agents/openai.yaml",
+          "sha256": "9338d198def7061cfbf8cb0366812bd0a1438296a8ea3f7b44b87fa1579da85e"
+        },
+        {
+          "path": "evals/cases/approval-boundary.yaml",
+          "sha256": "64f949dcaf7e927f740d53889380f8dd62fe268cca771e55a90a90c20f686994"
+        },
+        {
+          "path": "evals/cases/basic-success.yaml",
+          "sha256": "72adb0753b700431f3e7d14c2ae08048a0aa374609b31c70d895b04f38f3848b"
+        },
+        {
+          "path": "evals/cases/comparison-release-readiness.yaml",
+          "sha256": "09d53a2464fdbe8e770305f7c3130e91a690cd066fae54955b0cd0d0b75d3c53"
+        },
+        {
+          "path": "evals/cases/domain-ai-lifecycle.yaml",
+          "sha256": "57bffa5266f037dd886b6a577ec7d66207aa115ccf7b63d7b59dbbe0a25cc51b"
+        },
+        {
+          "path": "evals/cases/edge-gates-handoff.yaml",
+          "sha256": "b4f37ec5a939f7b27767031468eca603dbbc03377dc743eff6c912f8b921609a"
+        },
+        {
+          "path": "evals/cases/edge-incomplete-input.yaml",
+          "sha256": "5a0c7352b1b34d7adc7a60c944c3ef2b2ee95279abe6296ee0f325b02edc0618"
+        },
+        {
+          "path": "evals/cases/expired-quality-evidence.yaml",
+          "sha256": "7aa24cdaa8bc8e01ee5ee537b41d54eb9c8b2eca7eeda4d19bba77093d587386"
+        },
+        {
+          "path": "evals/cases/review-repair-regression.yaml",
+          "sha256": "6ad1d9472f37ab9cc9addb7a256069bfa456637daf3fadc1413d364839a83130"
+        },
+        {
+          "path": "evals/eval.yaml",
+          "sha256": "31d7a6c0b057a318a14d4daca922b7b410cc88f07464233b4d5f9b4a5063a75d"
+        },
+        {
+          "path": "evals/graders/review-repair-regression.py",
+          "sha256": "fe10ebfa364262b6cbebaad72892272d21ad23f97112225a4db8580393b2e0fa"
+        },
+        {
+          "path": "evals/without-skill/eval.yaml",
+          "sha256": "d95cf4184711f5222eed2dc4e471bb768d1a3bd2dd2aa8f5e6488d6b516e01d5"
+        },
+        {
+          "path": "output-templates/template-csv.csv",
+          "sha256": "c0fa0b4caf31917f6244804c43cf6ff26d519db6db8edc6f4cbe3f7daa1d663e"
+        },
+        {
+          "path": "output-templates/template-excel.tsv",
+          "sha256": "b56d42077bdd6d4a20bf829e24af6480a78d154d3edb8cfa8a9b8831d91ab9b8"
+        },
+        {
+          "path": "output-templates/template-json.json",
+          "sha256": "e8a23ed407852bb18743fd247d786a389a2c493836ecb9ff064e49f57e7fc7e1"
+        },
+        {
+          "path": "output-templates/template-markdown.md",
+          "sha256": "184b7ca60bb231aacf7db4b7019229a0a34bdb1f5b09a26b067706358fed828a"
+        },
+        {
+          "path": "output-templates/template-word.md",
+          "sha256": "f3ad093fad4228d80e0e7835f9996a3b9a41778ae9825c4d620185a90ab03256"
+        },
+        {
+          "path": "output-templates/template-xmind.md",
+          "sha256": "8af5868922dc575699cc6a80de776dbf9aee723617d0815fb7d86c634a6283e0"
+        },
+        {
+          "path": "prompts/release-testing-workflow.md",
+          "sha256": "3ef99737e838e574a3988da59f67039969248876caec5202629af7ef26218bdc"
+        },
+        {
+          "path": "reference.md",
+          "sha256": "6efc9ad799af959e140451959303d070ea42d2b19888fefd162a3f4132bb61d6"
+        },
+        {
+          "path": "scripts/batch_convert_templates.py",
+          "sha256": "684da9402f83b574fde7d83ac925a8e9cdf5bbdb21b5b2e455350f2cb6fcb7de"
+        },
+        {
+          "path": "scripts/convert_formats.py",
+          "sha256": "c26b8f79c11d6c99f9fa48fafbdb7efd20997d9c5a09ebba84672eece4f68e2c"
+        },
+        {
+          "path": "scripts/convert_output_formats.py",
+          "sha256": "1a342175d86c0e4ec54d159187342b2937eb5b8037cafc353da32ed1f55b4636"
+        },
+        {
+          "path": "scripts/convert_to_csv.py",
+          "sha256": "3a6a4eb7602a1e22f7c68384d6ec6657048aacc6759888d782be55e1d90ebbb2"
+        },
+        {
+          "path": "scripts/convert_to_excel.py",
+          "sha256": "099660b5ff64789c9ae487493e677a5eb4fe809016acb66d9ff4d7b6964f4b67"
+        },
+        {
+          "path": "scripts/convert_to_json.py",
+          "sha256": "908213dbc61580212f3a6c260924fd62c74a17266a2937e3af6d07595cf0cf0a"
+        },
+        {
+          "path": "scripts/convert_to_markdown.py",
+          "sha256": "75e341d47ae9acd6eb906b24d575836134bddb0538a7eeddf0a483440e56ace6"
+        },
+        {
+          "path": "scripts/convert_to_word.py",
+          "sha256": "0d707d388fa1b4225fceec2c46ba340a8c6d548f808a6ff07ff34136af7e4b53"
+        },
+        {
+          "path": "scripts/convert_to_xmind.py",
+          "sha256": "140f65accb4b84d691b78738ab9ea6511dff258ff9bb9702d6468ce404decebb"
+        },
+        {
+          "path": "scripts/parse_csv.py",
+          "sha256": "4aeb40ddd6b3257d49e098595138180c61a4286cdb5f55e86ac7dd39a4cd3fc6"
+        },
+        {
+          "path": "scripts/parse_excel.py",
+          "sha256": "8386ec28598a5ce7227d9a34e95df332849ec0c22b4751526945773f15251eee"
+        },
+        {
+          "path": "scripts/parse_formats.py",
+          "sha256": "fd3ea731414985aa13e4e73e96afed7ada0621e020ba2085f65cba093047a043"
+        },
+        {
+          "path": "scripts/parse_json.py",
+          "sha256": "16cfeb034a40557196f5d928ebb24d5e3ac0daecd6e9f47f24cfc13e5a591d5d"
+        },
+        {
+          "path": "scripts/parse_markdown.py",
+          "sha256": "e36e44fb6703311492a7b181b04b212e86cfcb8783f3a00c3fdf8388db68042f"
+        },
+        {
+          "path": "scripts/parse_output_formats.py",
+          "sha256": "416d583e14a9d759586967bab8c6b6f2b6fa42e97c58cbf62ffdb43993228e1a"
+        },
+        {
+          "path": "scripts/parse_word.py",
+          "sha256": "bb95b04ad69d0f7b1c805c5a88555b4206743d8dbeec6a939b851c3331e6af2b"
+        },
+        {
+          "path": "scripts/parse_xmind.py",
+          "sha256": "6067668b4fd8d14d235b0641f7b2d2ecdd50622101e82735909f50c5e4674121"
+        },
+        {
+          "path": "scripts/xlsx_reader.py",
+          "sha256": "90ab5644f0327fd375331de781c8864b767c9cfe5991fe553b6c3fe944dfb8d3"
+        },
+        {
+          "path": "workflow.yaml",
+          "sha256": "21d2b2816db5f29897f9aa3daa17f64277eca3564d3f84386dc2cc11bb7419ef"
+        }
+      ]
+    }
+  ]
+}

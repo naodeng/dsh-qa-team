@@ -333,6 +333,29 @@ test('start checks the bot token, opens Socket Mode with the app token and resol
   assertNoSecret(h);
 });
 
+test('a workspace without a team id still gets an app link', async () => {
+  const h = harness({ fetch: ({ method }) => (method === 'auth.test' ? ok({ ...AUTH, user_id: 'U0NTEAM', team_id: '' }) : undefined) });
+  await online(h);
+  assert.deepEqual(links({ account: { id: 'U0NTEAM' } }), { link: 'https://slack.com/app_redirect?app=A0APPID001' });
+  await h.c.stop();
+});
+
+test('app-id discovery falls back from hello data to the ticket URL', async () => {
+  const fromTicket = harness({ fetch: ({ method }) => method === 'apps.connections.open'
+    ? reply(200, { ok: true, url: 'wss://wss.test/link/?ticket=ticket-secret&app_id=A0APPID001' })
+    : undefined });
+  await online(fromTicket, { type: 'hello', num_connections: 1, connection_info: {} });
+  assert.deepEqual(links({ account: { id: 'U0BOT' } }), { link: 'https://slack.com/app_redirect?app=A0APPID001&team=T0TEAM' });
+  await fromTicket.c.stop();
+
+  const noAppId = harness({ fetch: ({ method }) => method === 'apps.connections.open'
+    ? reply(200, { ok: true, url: 'wss://wss.test/link/?ticket=ticket-secret' })
+    : undefined });
+  await online(noAppId, { type: 'hello', num_connections: 0, connection_info: {} });
+  assert.deepEqual(links({ account: { id: 'U0BOT' } }), {});
+  await noAppId.c.stop();
+});
+
 test('the API base defaults to BOTS_SLACK_API', async () => {
   const before = process.env.BOTS_SLACK_API;
   process.env.BOTS_SLACK_API = 'http://127.0.0.1:9/api/';
@@ -362,6 +385,24 @@ test('tokens in the wrong fields or missing fail at once, without the network', 
   }
 });
 
+test('connector defaults and missing runtime APIs fail with specific setup errors', async () => {
+  const nullValues = createConnector({ values: null });
+  await nullValues.stop();
+
+  const fromValues = harness({ token: '', values: { token: BOT, appToken: APP } });
+  await online(fromValues);
+  await fromValues.c.stop();
+
+  const noBot = harness({ token: '', values: {} });
+  await assert.rejects(noBot.c.start(), /No Slack bot token/);
+
+  const noSocket = createConnector({ token: BOT, values: { appToken: APP }, WebSocketImpl: 0 });
+  await assert.rejects(noSocket.start(), /no WebSocket/);
+
+  const noFetch = createConnector({ token: BOT, values: { appToken: APP }, fetchImpl: false, WebSocketImpl: function FakeWebSocket() {} });
+  await assert.rejects(noFetch.start(), /no fetch/);
+});
+
 test('a rejected bot token is fatal and says which token', async () => {
   for (const code of ['invalid_auth', 'not_authed', 'token_revoked', 'account_inactive']) {
     const h = harness({ fetch: ({ method }) => (method === 'auth.test' ? err(code) : undefined) });
@@ -380,6 +421,7 @@ test('app-level token problems are fatal with their own hints', async () => {
     ['invalid_auth', 'app_token', /rejected the app-level token/],
     ['missing_scope', 'app_scope', /connections:write/],
     ['not_allowed_token_type', 'token_kind', /App-level token field/],
+    ['socket_mode_not_enabled', 'socket_mode', /Socket Mode is off/],
   ]) {
     const h = harness({ fetch: ({ method }) => (method === 'apps.connections.open' ? err(code, code === 'missing_scope' ? { needed: 'connections:write', provided: 'authorizations:read' } : {}) : undefined) });
     await assert.rejects(h.c.start(), (e) => (h.errors.push(e), e.fatal === true && re.test(e.message)));
@@ -391,6 +433,21 @@ test('app-level token problems are fatal with their own hints', async () => {
     assert.equal(h.of('apps.connections.open').length, 1);
     assertNoSecret(h);
   }
+});
+
+test('bot auth errors distinguish token kind, missing identity and optional identity fields', async () => {
+  const wrongKind = harness({ fetch: ({ method }) => method === 'auth.test' ? err('not_allowed_token_type') : undefined });
+  await assert.rejects(wrongKind.c.start(), /Bot token field must hold the Bot User OAuth Token/);
+
+  const noIdentity = harness({ fetch: ({ method }) => method === 'auth.test' ? ok({ team: 'Acme', user: 'atlas_team' }) : undefined });
+  await assert.rejects(noIdentity.c.start(), /did not say which bot this token belongs to/);
+
+  const sparse = harness({ fetch: ({ method }) => method === 'auth.test'
+    ? ok({ user_id: 'U0SPARSE', team: '' })
+    : undefined });
+  const { me } = await online(sparse);
+  assert.deepEqual(me, { id: 'U0SPARSE', username: '', name: '' });
+  await sparse.c.stop();
 });
 
 test('missing bot scopes are fatal and named; missing optional ones only log', async () => {
@@ -405,6 +462,54 @@ test('missing bot scopes are fatal and named; missing optional ones only log', a
   assert.ok(lean.logs.some((l) => /lacks channels:read, groups:read, users:read/.test(l)));
   assert.equal(lean.statuses.at(-1).state, 'connected');
   await lean.c.stop();
+
+  const singular = harness({ fetch: ({ method }) => method === 'auth.test' ? ok(AUTH, { 'x-oauth-scopes': 'chat:write,im:history' }) : undefined });
+  await assert.rejects(singular.c.start(), /missing the app_mentions:read scope\. Add it under/);
+});
+
+test('stopping while the bot name is loading prevents Socket Mode from opening', async () => {
+  let resolveName;
+  const h = harness({ fetch: ({ method, params }) => method === 'users.info' && params.user === 'U0BOT'
+    ? new Promise((resolve) => { resolveName = resolve; })
+    : undefined });
+  const starting = h.c.start();
+  starting.catch(() => {});
+  await flush();
+  assert.equal(typeof resolveName, 'function');
+  await h.c.stop();
+  resolveName(err('invalid_auth'));
+  await assert.rejects(starting, /stopped/);
+  await flush();
+  assert.equal(h.of('apps.connections.open').length, 0);
+});
+
+test('late Socket Mode ticket failures and successes are ignored after stop', async () => {
+  let resolveFailure;
+  const failed = harness({ fetch: ({ method }) => method === 'apps.connections.open'
+    ? new Promise((resolve) => { resolveFailure = resolve; })
+    : undefined });
+  const failedStart = failed.c.start();
+  failedStart.catch(() => {});
+  await flush();
+  assert.equal(typeof resolveFailure, 'function');
+  await failed.c.stop();
+  resolveFailure(err('internal_error'));
+  await assert.rejects(failedStart, /stopped/);
+  await flush();
+  assert.equal(failed.sockets.length, 0);
+
+  let resolveSuccess;
+  const succeeded = harness({ fetch: ({ method }) => method === 'apps.connections.open'
+    ? new Promise((resolve) => { resolveSuccess = resolve; })
+    : undefined });
+  const successStart = succeeded.c.start();
+  successStart.catch(() => {});
+  await flush();
+  await succeeded.c.stop();
+  resolveSuccess(reply(200, { ok: true, url: 'wss://wss.test/late?ticket=late-secret' }));
+  await assert.rejects(successStart, /stopped/);
+  await flush();
+  assert.equal(succeeded.sockets.length, 0);
 });
 
 test('network trouble at start retries with backoff until Slack answers', async () => {
@@ -430,6 +535,31 @@ test('network trouble at start retries with backoff until Slack answers', async 
   assert.equal((await started).id, 'U0BOT');
   await h.c.stop();
   assertNoSecret(h);
+});
+
+test('network errors retain timeout, socket, cause, message and fallback details', async () => {
+  const timeout = Object.assign(new Error('request timed out'), { name: 'TimeoutError' });
+  for (const [failure, detail] of [
+    [timeout, 'timed out'],
+    [Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } }), 'ECONNRESET'],
+    [Object.assign(new Error('fetch failed'), { cause: { message: 'proxy unavailable' } }), 'proxy unavailable'],
+    [new Error('DNS failed'), 'DNS failed'],
+    [{}, 'network error'],
+  ]) {
+    const h = harness({ fetch: () => { throw failure; } });
+    await assert.rejects(h.c.send('D0KADA', 'x'), (error) => error.network === true && error.message.includes(detail));
+  }
+
+  const timeoutMethod = AbortSignal.timeout;
+  const timedOut = new AbortController();
+  timedOut.abort(Object.assign(new Error('synthetic timeout'), { name: 'TimeoutError' }));
+  try {
+    AbortSignal.timeout = () => timedOut.signal;
+    const h = harness({ fetch: () => { throw new Error('aborted request'); } });
+    await assert.rejects(h.c.send('D0KADA', 'x'), /chat\.postMessage: timed out/);
+  } finally {
+    AbortSignal.timeout = timeoutMethod;
+  }
 });
 
 // --- events -----------------------------------------------------------------------------------
@@ -505,6 +635,140 @@ test('without users:read people show by name from the event or their id', async 
   await h.c.stop();
 });
 
+test('user names follow Slack profile precedence and event-profile fallbacks', async () => {
+  const records = {
+    U0DISPLAY: { profile: { display_name: 'Display name', real_name: 'Profile real name' } },
+    U0PROFILE: { profile: { display_name: '', real_name: 'Profile real name' } },
+    U0REAL: { real_name: 'Record real name' },
+    U0NAME: { name: 'Account name' },
+    U0NULL: null,
+    U0EMPTY: {},
+  };
+  const h = harness({
+    fetch: ({ method, params }) => method === 'users.info' && Object.hasOwn(records, params.user)
+      ? ok({ user: records[params.user] })
+      : undefined,
+  });
+  const { ws } = await online(h);
+  const people = ['U0DISPLAY', 'U0PROFILE', 'U0REAL', 'U0NAME', 'U0NULL', 'U0EMPTY'];
+  people.forEach((user, i) => ws.push(env(dm(`hello ${user}`, {
+    user,
+    ts: `1700000020.${String(i + 1).padStart(6, '0')}`,
+    ...(user === 'U0NULL' ? { user_profile: { display_name: 'Event profile' } } : {}),
+  }))));
+  await flush();
+  assert.deepEqual(h.messages.map((message) => message.userName), [
+    'Display name', 'Profile real name', 'Record real name', 'Account name', 'Event profile', 'U0EMPTY',
+  ]);
+  await h.c.stop();
+});
+
+test('cached names remain available after optional user lookup scope is lost', async () => {
+  const h = harness({ fetch: ({ method, params }) => method === 'users.info' && params.user === 'U0DISABLE' ? err('missing_scope') : undefined });
+  const { ws } = await online(h);
+  ws.push(env(dm('cache the name', { ts: '1700000021.000001' })));
+  ws.push(env(dm('lose the optional scope', { user: 'U0DISABLE', ts: '1700000021.000002' })));
+  await flush();
+  await h.clock.tick(6 * 60 * 60 * 1000);
+  ws.push(env(dm('reuse the cached name', { ts: '1700000021.000003' })));
+  await flush();
+  assert.equal(h.of('users.info').filter((call) => call.params.user === 'U0KADA').length, 1);
+  assert.equal(h.messages.at(-1).userName, 'Kada');
+  await h.c.stop();
+});
+
+test('an expired cached name is returned while Slack reports the user as missing', async () => {
+  let lookups = 0;
+  const h = harness({
+    fetch: ({ method, params }) => {
+      if (method !== 'users.info' || params.user !== 'U0STALE') return undefined;
+      lookups += 1;
+      return lookups === 1 ? ok({ user: { name: 'Former name' } }) : err('user_not_found');
+    },
+  });
+  const { ws } = await online(h);
+  ws.push(env(dm('first look', { user: 'U0STALE', ts: '1700000022.000001' })));
+  await flush();
+  await h.clock.tick(6 * 60 * 60 * 1000);
+  ws.push(env(dm('stale fallback', { user: 'U0STALE', ts: '1700000022.000002' })));
+  await flush();
+  assert.equal(lookups, 2);
+  assert.equal(h.messages.at(-1).userName, 'Former name');
+  await h.c.stop();
+});
+
+test('channel titles cover named, group, empty and missing-channel responses', async () => {
+  const h = harness({
+    fetch: ({ method, params }) => {
+      if (method !== 'conversations.info') return undefined;
+      if (params.channel === 'C0GROUP') return ok({ channel: { is_mpim: true, name: 'ignored-group-name' } });
+      if (params.channel === 'C0EMPTY') return ok({ channel: null });
+      if (params.channel === 'C0RELEASE') return ok({ channel: { name: 'release' } });
+      if (params.channel === 'C0MISSING') return err('channel_not_found');
+      if (params.channel === 'C0SCOPE') return err('missing_scope');
+      if (params.channel === 'C0BROKEN') return err('internal_error');
+      return undefined;
+    },
+  });
+  const { ws } = await online(h);
+  for (const [channel, ts] of [
+    ['C0GROUP', '1700000023.000001'],
+    ['C0EMPTY', '1700000023.000002'],
+    ['C0RELEASE', '1700000023.000003'],
+    ['C0MISSING', '1700000023.000004'],
+    ['C0SCOPE', '1700000023.000005'],
+    ['C0BROKEN', '1700000023.000006'],
+  ]) ws.push(env(mention('<@U0BOT> check', { channel, ts })));
+  await flush();
+  assert.deepEqual(h.messages.slice(0, 3).map((message) => message.chatTitle), ['group DM', undefined, 'Acme #release']);
+  assert.ok(h.logs.some((line) => /Slack conversations.info: internal_error/.test(line)));
+  assert.equal(h.logs.some((line) => /channel_not_found|missing_scope/.test(line)), false);
+  await h.c.stop();
+});
+
+test('a rejected channel identity is fatal to the bot connection', async () => {
+  const h = harness({ fetch: ({ method, params }) => method === 'conversations.info' && params.channel === 'C0AUTH' ? err('invalid_auth') : undefined });
+  const { ws } = await online(h);
+  ws.push(env(mention('<@U0BOT> check credentials', { channel: 'C0AUTH', ts: '1700000025.000001' })));
+  await flush();
+  assert.deepEqual([h.statuses.at(-1).state, h.statuses.at(-1).hint, h.statuses.at(-1).fatal], ['error', 'token', true]);
+  await h.c.stop();
+});
+
+test('a queued channel message can use its cached title after stop', async () => {
+  const h = harness();
+  const { ws } = await online(h);
+  ws.push(env(mention('<@U0BOT> cache title', { ts: '1700000024.000001' })));
+  await flush();
+  assert.equal(h.messages[0].chatTitle, 'Acme #launch');
+  await h.clock.tick(6 * 60 * 60 * 1000);
+  ws.push(env(mention('<@U0BOT> use cached title', { ts: '1700000024.000002' })));
+  await h.c.stop();
+  await flush();
+  assert.equal(h.messages.length, 1);
+});
+
+test('a delayed typing failure after stop is not logged as an active error', async () => {
+  const failed = harness({ fetch: ({ method }) => method === 'assistant.threads.setStatus' ? err('internal_error') : undefined });
+  await online(failed);
+  await failed.c.typing('C0LAUNCH', { threadId: '1700000026.000000' });
+  assert.ok(failed.logs.some((line) => /thinking status failed: Slack assistant\.threads\.setStatus: internal_error/.test(line)));
+  await failed.c.stop();
+
+  let rejectStatus;
+  const h = harness({ fetch: ({ method }) => method === 'assistant.threads.setStatus'
+    ? new Promise((_, reject) => { rejectStatus = reject; })
+    : undefined });
+  await online(h);
+  const typing = h.c.typing('C0LAUNCH', { threadId: '1700000026.000001' });
+  await flush();
+  assert.equal(typeof rejectStatus, 'function');
+  await h.c.stop();
+  rejectStatus(new Error('status transport failed'));
+  await typing;
+  assert.equal(h.logs.some((line) => /thinking status failed/.test(line)), false);
+});
+
 // --- the socket -------------------------------------------------------------------------------
 
 test('disconnect (warning, then refresh_requested) opens one replacement and closes the old socket after its hello', async () => {
@@ -532,6 +796,95 @@ test('disconnect (warning, then refresh_requested) opens one replacement and clo
   assert.equal(h.statuses.at(-1).state, 'connected');
   await h.c.stop();
   assertNoSecret(h);
+});
+
+test('disconnect defaults and stale socket frames behave during replacement', async () => {
+  const h = harness();
+  const { ws: old } = await online(h);
+  old.push({ type: 'disconnect' });
+  await flush();
+  const replacement = h.last();
+  assert.notEqual(replacement, old);
+  assert.ok(h.logs.some((line) => /Slack asked to reconnect \(no reason\)/.test(line)));
+
+  old.push(HELLO);
+  replacement.push({ type: 'disconnect' });
+  await flush();
+  assert.ok(h.logs.some((line) => /Slack ended the new connection \(disconnect\)/.test(line)));
+  assert.deepEqual(h.clock.delays(), [1000]);
+
+  await h.clock.tick(1000);
+  const next = h.last();
+  old.drop(1006, 'old connection ended');
+  next.push({ ...HELLO, num_connections: 4 });
+  assert.ok(h.logs.some((line) => /Slack counts 3 other Socket Mode connections/.test(line)));
+  await h.c.stop();
+});
+
+test('a reconnect callback that stops the connector cannot leave a new retry timer', async () => {
+  let c;
+  const h = harness({ onStatus: (status) => {
+    if (status.state === 'connecting' && /reconnecting in/.test(status.detail ?? '')) void c.stop();
+  } });
+  c = h.c;
+  const { ws } = await online(h);
+  ws.drop(1006);
+  await flush();
+  assert.equal(h.clock.size, 0);
+  await h.clock.tick(120_000);
+  assert.equal(h.sockets.length, 1);
+});
+
+test('a cleared reconnect callback cannot open a socket after stop', async () => {
+  const h = harness({ clearTimeoutImpl: () => {} });
+  const { ws } = await online(h);
+  ws.drop(1006);
+  assert.equal(h.clock.size, 2, 'the cleared hello timer and reconnect timer are retained by this test clock');
+  await h.c.stop();
+  await h.clock.tick(1000);
+  assert.equal(h.sockets.length, 1);
+  assert.equal(h.of('apps.connections.open').length, 1);
+  await h.clock.tick(14_000);
+  assert.equal(h.sockets.length, 1);
+});
+
+test('late ping and hello callbacks ignore an already stopped socket', async () => {
+  const pings = fakePings();
+  const h = harness({ pingChannel: pings, clearTimeoutImpl: () => {} });
+  const { ws } = await online(h);
+  pings.ping(ws);
+  await h.c.stop();
+  await h.clock.tick(60_000);
+  assert.equal(h.sockets.length, 1);
+  assert.equal(h.clock.size, 0);
+});
+
+test('a pending ticket request prevents a second socket from opening', async () => {
+  let opens = 0;
+  let resolveTicket;
+  const h = harness({ fetch: ({ method }) => {
+    if (method !== 'apps.connections.open') return undefined;
+    opens += 1;
+    return opens === 2 ? new Promise((resolve) => { resolveTicket = resolve; }) : undefined;
+  } });
+  const { ws } = await online(h, { ...HELLO, num_connections: 2 });
+  ws.push({ type: 'disconnect', reason: 'warning' });
+  await flush();
+  assert.equal(opens, 2);
+  assert.equal(typeof resolveTicket, 'function');
+  await h.clock.tick(120_000);
+  assert.equal(opens, 2);
+  resolveTicket(reply(200, { ok: true, url: 'wss://wss.test/second?ticket=second-secret&app_id=A0APPID001' }));
+  await flush();
+  h.last().push(HELLO);
+  await h.c.stop();
+});
+
+test('a close frame without code or reason reports safe defaults', async () => {
+  const h = harness();
+  const { ws } = await online(h);
+  ws.emit('close', {});
+  await h.c.stop();
 });
 
 test('link_disabled (Socket Mode turned off) is fatal with the socket_mode hint', async () => {
@@ -627,13 +980,13 @@ test('Slack pings watch the link: a minute of silence reconnects', async () => {
 
 test('another program on the same app: confirmed with a fresh connection, reported, cleared', async () => {
   const h = harness();
-  const { ws } = await online(h, { ...HELLO, num_connections: 2 });
+  const { ws } = await online(h, { ...HELLO, num_connections: 4 });
   assert.equal(h.statuses.at(-1).state, 'connected', 'one count could be a socket of ours that just died');
   assert.deepEqual(h.clock.delays(), [120_000]);
   await h.clock.tick(120_000);
   const second = h.last();
   assert.notEqual(second, ws);
-  second.push({ ...HELLO, num_connections: 3 });
+  second.push({ ...HELLO, num_connections: 5 });
   assert.equal(ws.closedWith, 1000);
   const s = h.statuses.at(-1);
   assert.deepEqual([s.state, s.hint, s.fatal], ['error', 'conflict', false]);
@@ -645,6 +998,15 @@ test('another program on the same app: confirmed with a fresh connection, report
   h.last().push({ ...HELLO, num_connections: 2 });
   assert.equal(h.statuses.at(-1).state, 'connected');
   assert.equal(h.clock.size, 0, 'no more checks');
+  await h.c.stop();
+});
+
+test('the confirmed connection conflict uses singular wording for one other socket', async () => {
+  const h = harness();
+  await online(h, { ...HELLO, num_connections: 2 });
+  await h.clock.tick(120_000);
+  h.last().push({ ...HELLO, num_connections: 3 });
+  assert.match(h.statuses.at(-1).detail, /\(1 other connection\)/);
   await h.c.stop();
 });
 
@@ -915,4 +1277,262 @@ test('through the hub: pairing in a DM, a DM reply in Markdown, a channel mentio
   await hub.stopAll();
   assert.equal(ws.closedWith, 1000);
   assertNoSecret(w, hubLogs);
+});
+
+test('pure helpers keep malformed, unnamed and empty Slack values predictable', () => {
+  assert.equal(orderOf(null), '');
+  assert.deepEqual(missingScopes(null), []);
+  assert.equal(tokenProblem(null, null), '');
+  assert.equal(fromSlack(null), '');
+  assert.equal(fromSlack('<@U123> <#C123> <!subteam^G123> <!date^1|{date_short}>', { botUserId: 'U0BOT' }), '@U123 #C123 @group {date_short}');
+  assert.equal(defuse('<!subteam^G123>'), '@group');
+  assert.equal(defuse(null), '');
+  assert.equal(fallbackText(''), ' ');
+  assert.equal(appManifest({ name: null, description: null }).display_information.name, 'Bot Team');
+  assert.equal(appManifest({ name: null, description: null }).display_information.description, '');
+  assert.equal(normalizeEvent(null, { userId: 'U0BOT' }), null);
+  assert.equal(normalizeEvent({ ...dm('missing channel'), channel: null }, { userId: 'U0BOT' }), null);
+  assert.equal(normalizeEvent(dm('bad ts', { ts: 'not-a-timestamp' }), { userId: 'U0BOT' }), null);
+  assert.equal(normalizeEvent(dm('non-text', { text: 42 }), { userId: 'U0BOT' }), null);
+  assert.equal(normalizeEvent(dm('self', { user: 'U0BOT' }), { userId: 'U0BOT' }), null);
+  assert.deepEqual(links(), {});
+  assert.equal(appManifest({ name: '   ', description: '' }).display_information.name, 'Bot Team');
+});
+
+test('event-id deduplication cache evicts its oldest entry at the configured limit', async () => {
+  const h = harness();
+  const { ws } = await online(h);
+  for (let i = 0; i <= 1000; i += 1) {
+    ws.push({ type: 'events_api', envelope_id: `event-${i}`, payload: { type: 'event_callback', event_id: `event-${i}`, event: { type: 'reaction_added' } } });
+  }
+  assert.equal(ws.acks.length, 1001);
+  await h.c.stop();
+});
+
+test('the API handles unreadable response bodies and invalid Retry-After headers', async () => {
+  const unreadable = harness({ fetch: async () => ({ ok: false, status: 502, headers: new Headers(), text: async () => { throw new Error('body stream failed'); } }) });
+  await assert.rejects(unreadable.c.send('D0KADA', 'text'), /HTTP 502/);
+
+  let attempts = 0;
+  const limited = harness({ fetch: async () => {
+    attempts += 1;
+    return attempts === 1
+      ? reply(429, { ok: false, error: 'ratelimited' }, { 'retry-after': 'not a number' })
+      : ok({ channel: 'D0KADA', ts: '1800000000.000001' });
+  } });
+  const sending = limited.c.send('D0KADA', 'text');
+  await flush();
+  assert.deepEqual(limited.clock.delays(), [1000]);
+  await limited.clock.tick(1000);
+  assert.deepEqual(await sending, { ids: ['1800000000.000001'] });
+});
+
+test('the API returns the final rate-limit error after exhausting retries', async () => {
+  const h = harness({ fetch: ({ method }) => (method === 'chat.postMessage' ? reply(429, { ok: false, error: 'ratelimited' }, { 'retry-after': '0' }) : undefined) });
+  const sending = h.c.send('D0KADA', 'limited');
+  sending.catch(() => {});
+  await flush();
+  for (let retry = 0; retry < 4; retry += 1) await h.clock.tick(1000);
+  await assert.rejects(sending, (error) => error.rateLimited === true && error.code === 'ratelimited' && error.status === 429);
+  assert.equal(h.of('chat.postMessage').length, 5);
+});
+
+test('a missing onMessage callback defaults to a no-op while acknowledgements continue', async () => {
+  const h = harness({ onMessage: undefined });
+  const { ws } = await online(h);
+  ws.push(env(dm('ignored by default handler')));
+  await flush();
+  assert.equal(ws.acks.length, 1);
+  assert.equal(h.messages.length, 0);
+  await h.c.stop();
+});
+
+test('status callback failures are logged without interrupting connector startup', async () => {
+  const h = harness({ onStatus: () => { throw new Error('status logger broke'); } });
+  await online(h);
+  assert.ok(h.logs.some((line) => /onStatus threw: status logger broke/.test(line)));
+  await h.c.stop();
+});
+
+test('Socket Mode contains callback, ping, frame and socket cleanup failures', async () => {
+  const logs = [];
+  const statuses = [];
+  const sockets = [];
+  let onPing;
+  const pingChannel = {
+    subscribe: (fn) => { onPing = fn; },
+    unsubscribe: () => { throw 'ping listener already removed'; },
+  };
+  class QuirkySocket {
+    constructor(url) {
+      this.url = url;
+      this.sent = [];
+      this.listeners = {};
+      this.closedWith = null;
+      Object.defineProperty(this, 'binaryType', { set() { throw 'binary type unsupported'; } });
+      sockets.push(this);
+    }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    emit(type, ev) { for (const fn of this.listeners[type] ?? []) fn(ev); }
+    push(frame) { this.emit('message', { data: JSON.stringify(frame) }); }
+    send(data) { this.sent.push(data); throw 'ack socket closed'; }
+    close(code) { this.closedWith = code; throw 'close socket closed'; }
+  }
+  const h = harness({
+    WebSocketImpl: QuirkySocket,
+    pingChannel,
+    setTimeoutImpl: (fn, ms) => ({ fn, ms, unref() {} }),
+    clearTimeoutImpl: () => {},
+    onStatus: (status) => { statuses.push(status); throw 'status callback failed'; },
+    log: (line) => { logs.push(line); throw 'logger callback failed'; },
+    onMessage: () => Promise.reject('async handler failed'),
+  });
+  const starting = h.c.start();
+  await flush();
+  const ws = sockets[0];
+  ws.push({ ...HELLO, num_connections: 2 });
+  assert.equal((await starting).id, 'U0BOT');
+  onPing({ websocket: {} });
+  onPing({ websocket: ws });
+  ws.push(env(dm('hello')));
+  ws.emit('message', { data: Buffer.from(JSON.stringify({ type: 'hello', num_connections: 1 })) });
+  ws.emit('message', { data: '{' });
+  ws.emit('message', new Proxy({}, { get() { throw 'frame getter failed'; } }));
+  await flush();
+  await h.c.stop();
+  assert.ok(logs.some((line) => /onStatus threw/.test(line)));
+  assert.ok(logs.some((line) => /ack socket closed/.test(line)));
+  assert.ok(logs.some((line) => /async handler failed/.test(line)));
+  assert.ok(logs.some((line) => /unreadable Socket Mode frame/.test(line)));
+  assert.ok(logs.some((line) => /frame getter failed/.test(line)));
+  assert.ok(statuses.some((status) => status.state === 'connected'));
+});
+
+test('Socket Mode rejects bad tickets and catches constructors that cannot open', async () => {
+  const noUrl = harness({ fetch: ({ method }) => method === 'apps.connections.open' ? reply(200, { ok: true, url: 'http://not-a-websocket' }) : undefined });
+  const noUrlStart = noUrl.c.start();
+  noUrlStart.catch(() => {});
+  await flush();
+  assert.ok(noUrl.logs.some((line) => /returned no Socket Mode URL/.test(line)));
+  await noUrl.c.stop();
+  await assert.rejects(noUrlStart, /stopped/);
+
+  const broken = harness({ WebSocketImpl: function BrokenSocket() { throw 'constructor failed'; } });
+  const brokenStart = broken.c.start();
+  brokenStart.catch(() => {});
+  await flush();
+  assert.ok(broken.logs.some((line) => /could not open the Slack connection: constructor failed/.test(line)));
+  await broken.c.stop();
+  await assert.rejects(brokenStart, /stopped/);
+});
+
+test('Socket Mode handles pings that disappear and disconnects before hello', async () => {
+  const pings = fakePings();
+  const h = harness({
+    pingChannel: pings,
+    setTimeoutImpl: (fn, ms) => ({ fn, ms, unref() { throw new Error('unref unsupported'); } }),
+    clearTimeoutImpl: () => {},
+  });
+  const starting = h.c.start();
+  await flush();
+  const ws = h.last();
+  pings.ping(ws);
+  ws.push({ type: 'disconnect', reason: 'refresh_requested' });
+  assert.ok(h.logs.some((line) => /Slack ended the new connection/.test(line)));
+  await h.c.stop();
+  await assert.rejects(starting, /stopped/);
+
+  const brokenPings = { subscribe() { throw new Error('diagnostics unavailable'); } };
+  const noWatch = harness({ pingChannel: brokenPings });
+  await online(noWatch);
+  await noWatch.c.stop();
+});
+
+test('event delivery handles missing identifiers and failed user lookups', async () => {
+  const h = harness({
+    fetch: ({ method, params }) => {
+      if (method !== 'users.info') return undefined;
+      if (params.user === 'U0MISSING') return err('user_not_found');
+      if (params.user === 'U0OFFLINE') throw new Error('temporary lookup outage');
+      return undefined;
+    },
+    onMessage: () => { throw 'handler failed'; },
+  });
+  const { ws } = await online(h);
+  ws.push({ type: 'events_api', envelope_id: 'before-hello', payload: { type: 'event_callback', event: dm('ignored before hello') } });
+  ws.push({ type: 'events_api', envelope_id: 'no-event-id', payload: { type: 'event_callback', event: dm('unknown user', { user: 'U0MISSING', ts: '1700000001.000101' }) } });
+  ws.push({ type: 'events_api', envelope_id: 'lookup-error', payload: { type: 'event_callback', event: dm('offline user', { user: 'U0OFFLINE', ts: '1700000001.000102' }) } });
+  await flush();
+  assert.equal(h.of('users.info').filter((call) => call.params.user === 'U0MISSING').length, 1);
+  assert.equal(h.of('users.info').filter((call) => call.params.user === 'U0OFFLINE').length, 1);
+  assert.ok(h.logs.some((line) => /could not reach Slack \(users.info: temporary lookup outage\)/.test(line)));
+  assert.ok(h.logs.some((line) => /handler failed/.test(line)));
+  assert.equal(ws.acks.length, 3);
+  await h.c.stop();
+});
+
+test('queued event lookups are skipped when stop wins the race', async () => {
+  const h = harness();
+  const { ws } = await online(h);
+  const peopleLookups = h.of('users.info').length;
+  ws.push(env(mention('<@U0BOT> inspect', { ts: '1700000010.000001' })));
+  await h.c.stop();
+  await flush();
+  assert.equal(h.of('users.info').length, peopleLookups);
+  assert.equal(h.of('conversations.info').length, 0);
+  assert.equal(h.messages.length, 0);
+});
+
+test('a fatal user lookup cancels pending rate-limit waits', async () => {
+  const h = harness({
+    fetch: ({ method, params }) => {
+      if (method === 'chat.postMessage') return reply(429, { ok: false, error: 'ratelimited' }, { 'retry-after': '30' });
+      if (method === 'users.info' && params.user === 'U0MISSING') return err('invalid_auth');
+      return undefined;
+    },
+  });
+  const { ws } = await online(h);
+  const sending = h.c.send('D0KADA', 'waiting');
+  sending.catch(() => {});
+  await flush();
+  assert.deepEqual(h.clock.delays(), [30_000]);
+
+  ws.push({ type: 'events_api', envelope_id: 'fatal-user', payload: { type: 'event_callback', event: dm('lookup failure', { user: 'U0MISSING' }) } });
+  await flush();
+  await assert.rejects(sending, /Slack connector stopped/);
+  assert.equal(h.clock.size, 0);
+  assert.equal(h.statuses.at(-1).fatal, true);
+  assert.equal(h.of('users.info').filter((call) => call.params.user === 'U0MISSING').length, 1);
+  await assert.rejects(h.c.send('D0KADA', 'after fatal shutdown'), /Slack connector stopped/);
+});
+
+test('stopping during authentication retries or lookup leaves no later connection', async () => {
+  const retrying = harness({ fetch: ({ method }) => method === 'auth.test' ? (() => { throw new Error('temporary failure'); })() : undefined });
+  const retryStart = retrying.c.start();
+  retryStart.catch(() => {});
+  await flush();
+  assert.ok(retrying.clock.size > 0);
+  await retrying.c.stop();
+  await assert.rejects(retryStart, /stopped/);
+  assert.equal(retrying.clock.size, 0);
+
+  let rejectAuth;
+  const rejected = harness({ fetch: ({ method }) => method === 'auth.test' ? new Promise((_, reject) => { rejectAuth = reject; }) : undefined });
+  const rejectStart = rejected.c.start();
+  rejectStart.catch(() => {});
+  await flush();
+  await rejected.c.stop();
+  rejectAuth(new Error('late authentication failure'));
+  await flush();
+  assert.equal(rejected.sockets.length, 0);
+
+  let resolveAuth;
+  const late = harness({ fetch: ({ method }) => method === 'auth.test' ? new Promise((resolve) => { resolveAuth = resolve; }) : undefined });
+  const lateStart = late.c.start();
+  lateStart.catch(() => {});
+  await flush();
+  await late.c.stop();
+  resolveAuth(ok(AUTH));
+  await flush();
+  assert.equal(late.sockets.length, 0);
 });

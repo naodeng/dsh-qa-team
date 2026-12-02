@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ABILITIES } from '../lib/abilities.mjs';
-import { DEFAULT_COMMAND_MS, NO_REPLY, ROUTER_DENY, dmBody, dmHeader, isNoReply, noWaitReason, personaText, reportsGoDirect, runsSleep } from '../lib/prompt.mjs';
+import { DEFAULT_COMMAND_MS, NO_REPLY, ROUTER_DENY, clockTime, describeTiming, dmBody, dmHeader, isNoReply, leadIn, noWaitReason, personaText, reportsGoDirect, rosterLines, runsSleep, textOf, timingFrom, timingOfEntry } from '../lib/prompt.mjs';
 
 const atlas = { id: 'b-atlas', name: 'Atlas', handle: 'atlas', role: 'primary', persona: 'Chief of staff.', bio: 'Runs the team', skills: [] };
 const coder = { id: 'b-coder', name: 'Coder', handle: 'coder', role: 'bot', persona: '', bio: 'Writes code', skills: [] };
@@ -288,4 +288,87 @@ test('0.15: a team with a lead says so in the roster; the dispatcher goes throug
   // In a task too: the lead's sub-tasks report back to it.
   const inTask = personaText(builder, all, { ticket: { ...ticket, botId: builder.id }, teamNames });
   assert.match(inTask, /## You lead Software squad/);
+});
+
+test('prompt helpers cover unnamed teams, sparse tickets, skill rendering, projects, and chat context', () => {
+  assert.equal(leadIn([], null), null);
+  const soloLead = { ...coder, id: 'solo', handle: 'solo', name: 'Solo', team: 'solo-team', lead: true };
+  const soloLines = rosterLines([soloLead], soloLead.id);
+  assert.deepEqual(soloLines, ['- @solo — Solo (lead, you): Writes code']);
+  const soloPrompt = personaText(soloLead, [soloLead]);
+  assert.match(soloPrompt, /## You lead solo-team\nThe dispatcher hands the team's work to you/);
+  assert.doesNotMatch(soloPrompt, /Your teammates:/);
+
+  assert.equal(reportsGoDirect(null), false);
+  const sparseTask = { id: 't-sparse', title: null, requester: null, origin: { threadKey: 'chat:room' } };
+  const sparsePrompt = personaText(coder, roster, { ticket: sparseTask, channels: ['Feishu'] });
+  assert.match(sparsePrompt, /It is task t-sparse: "", asked by the user\./);
+  assert.match(sparsePrompt, /in the chat the request came from/);
+  assert.match(sparsePrompt, /answer in a report, which is posted there\./);
+  assert.match(personaText(coder, roster, { channels: ['Feishu'] }), /Treat it like any request from the user/);
+  const subTask = personaText(coder, roster, { ticket: { id: 't-child', parentId: 't-parent', requester: null, origin: { via: 'Slack' } }, project: { key: 'EMPTY', name: 'Empty brief', dir: '' } });
+  assert.match(subTask, /asked by task t-parent, for someone on Slack\./);
+  assert.match(subTask, /## The project\nThis task is part of project EMPTY \(Empty brief\)\./);
+  assert.match(personaText(coder, roster, { ticket: { id: 't-no-origin', parentId: 't-parent', origin: null } }), /It is task t-no-origin: "", asked by task t-parent\./);
+  assert.match(dmHeader({ handle: 'x', name: 'X' }, { id: 't-null-title', title: null }), /\(""\):$/);
+  const relayedChat = personaText(coder, roster, { ticket: { ...sparseTask, relay: true }, channels: ['Feishu'] });
+  assert.match(relayedChat, /answer in a report, and the requester passes it on\./);
+
+  const skilled = { ...coder, skills: [
+    { id: 'mapped', name: 'Original', enabled: true, source: 'dsh', description: 'First sentence. Second sentence.' },
+    { id: 'fallback', name: 'Fallback skill', enabled: true, source: 'local', description: '', content: '' },
+    { id: 'inline', name: 'Inline skill', enabled: true, source: 'local', description: 'Inline description', content: '  Skill body  ' },
+  ] };
+  const withTools = personaText(skilled, roster, { skillsInline: true, skillNames: { mapped: 'Mapped skill' }, apps: ['GitHub'], channels: ['Slack', 'Feishu'] });
+  assert.match(withTools, /- Mapped skill: First sentence\./);
+  assert.match(withTools, /### Inline skill\nInline description\n\nSkill body/);
+  assert.match(withTools, /## Your apps\nTools from these connected apps are yours: GitHub/);
+  assert.match(withTools, /The user can also reach the team from Slack and Feishu/);
+  const listedInline = personaText(skilled, roster, { skillsInline: false });
+  assert.match(listedInline, /- Original: First sentence\./);
+  assert.ok(listedInline.includes('- Fallback skill'));
+  assert.match(listedInline, /- Inline skill: Inline description/);
+
+  const routerProjects = personaText(atlas, roster, { dispatcher: 'router', projects: [{ key: 'EMPTY', name: 'No brief' }, { key: 'LONG', name: 'Long brief', brief: 'x'.repeat(200) }] });
+  assert.match(routerProjects, /## Projects\n[^]*- EMPTY — No brief\n/);
+  assert.ok(routerProjects.includes(`- LONG — Long brief: ${'x'.repeat(159)}…`));
+});
+
+test('schedule helpers normalize all timing shapes and message text blocks', () => {
+  assert.equal(clockTime('9:5'), '09:05:00');
+  assert.throws(() => clockTime(null), /time "null" must be HH:MM/);
+  assert.deepEqual(timingFrom({ kind: 'at', at: '2026-11-16T09:00:00+08:00' }, 'UTC'), { kind: 'at', at: '2026-11-16T01:00:00.000Z' });
+  assert.throws(() => timingFrom({ kind: 'at' }, 'UTC'), /at must be an ISO date-time/);
+  assert.deepEqual(timingFrom({ kind: 'every', every_minutes: 1.5 }, 'UTC'), { kind: 'every', every_seconds: 90 });
+  assert.throws(() => timingFrom({ kind: 'every', every_minutes: 0 }, 'UTC'), /every_minutes/);
+  assert.deepEqual(timingFrom({ kind: 'daily', time: '9:05' }, 'Asia/Shanghai'), { kind: 'daily', daily: { time: '09:05:00', time_zone: 'Asia/Shanghai' } });
+  assert.deepEqual(timingFrom({ kind: 'weekly', time: '12:00', weekdays: [7, 1, 7, 9, 0] }, 'UTC'), { kind: 'weekly', weekly: { time: '12:00:00', time_zone: 'UTC', weekdays: [1, 7] } });
+  assert.throws(() => timingFrom({ kind: 'weekly', weekdays: 'weekdays' }, 'UTC'), /weekdays/);
+  assert.deepEqual(timingFrom({ kind: 'cron', cron: '0 9 * * 1', time_zone: 'UTC' }, 'local'), { kind: 'cron', cron: { expression: '0 9 * * 1', time_zone: 'UTC' } });
+  assert.throws(() => timingFrom({ kind: 'cron', cron: ' ' }, 'UTC'), /cron needs/);
+  assert.throws(() => timingFrom({ kind: 'cron' }, 'UTC'), /cron needs/);
+  assert.throws(() => timingFrom({ kind: 'monthly' }, 'UTC'), /kind must be one of/);
+
+  assert.equal(describeTiming(null), '');
+  assert.equal(describeTiming({ kind: 'at', at: 'tomorrow' }), 'once at tomorrow');
+  assert.equal(describeTiming({ kind: 'every', every_seconds: 7200 }), 'every 2 h');
+  assert.equal(describeTiming({ kind: 'every', every_seconds: 90 }), 'every 2 min');
+  assert.equal(describeTiming({ kind: 'daily', daily: { time: '09:05:00', time_zone: 'UTC' } }), 'daily at 09:05 (UTC)');
+  assert.equal(describeTiming({ kind: 'daily', daily: { time: null, time_zone: 'UTC' } }), 'daily at  (UTC)');
+  assert.equal(describeTiming({ kind: 'weekly', weekly: { time: '09:05:00', time_zone: 'UTC', weekdays: [1, 3] } }), 'Mon, Wed at 09:05 (UTC)');
+  assert.equal(describeTiming({ kind: 'cron', cron: { expression: '0 9 * * *', time_zone: 'UTC' } }), 'cron 0 9 * * * (UTC)');
+  assert.equal(describeTiming({ kind: 'rrule', rrule: 'FREQ=DAILY' }), 'FREQ=DAILY');
+  assert.equal(describeTiming({ kind: 'unknown' }), 'unknown');
+
+  assert.deepEqual(timingOfEntry({ kind: 'after', scheduledAt: '2026-11-16T01:00:00Z' }), { kind: 'at', at: '2026-11-16T01:00:00Z' });
+  assert.deepEqual(timingOfEntry({ kind: 'every', everySeconds: 90 }), { kind: 'every', every_seconds: 90 });
+  assert.deepEqual(timingOfEntry({ kind: 'daily', time: null, timeZone: 'UTC' }), { kind: 'daily', daily: { time: '', time_zone: 'UTC' } });
+  assert.deepEqual(timingOfEntry({ kind: 'weekly', time: '09:00:00', timeZone: 'UTC', weekdays: [1] }), { kind: 'weekly', weekly: { time: '09:00:00', time_zone: 'UTC', weekdays: [1] } });
+  assert.deepEqual(timingOfEntry({ kind: 'cron', expression: '0 9 * * *', timeZone: 'UTC' }), { kind: 'cron', cron: { expression: '0 9 * * *', time_zone: 'UTC' } });
+  assert.deepEqual(timingOfEntry({ kind: 'rrule', rrule: 'FREQ=DAILY' }), { kind: 'rrule', rrule: 'FREQ=DAILY' });
+  assert.deepEqual(timingOfEntry({ kind: 'other' }), { kind: 'other' });
+
+  assert.equal(textOf('plain text'), 'plain text');
+  assert.equal(textOf([{ type: 'text', text: 'first' }, null, { type: 'image', url: 'x' }, { type: 'text', text: 'second\n' }]), 'first\nsecond');
+  assert.equal(textOf(null), '');
 });

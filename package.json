@@ -1,8 +1,13 @@
 {
-  "name": "@kadaliao/dsh-bots",
+  "name": "dsh-qa-team",
   "version": "0.17.4",
   "type": "module",
-  "description": "Grok-style bots for DeepSeek Harness: create bots with their own avatar, persona, model, skills, apps, scheduled tasks and memory; they message each other, a dispatcher bot hands out the work through each team's lead, a board shows every request as a card filed under projects (with their own memory), and a usage view counts tokens by bot, task and day.",
+  "description": "DSH-QA Team fork of the DeepSeek Harness Bots plugin, with a bilingual six-role QA team and pinned role Skill imports.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:coverage": "c8 --all --include=index.js --include=client.js --include='lib/**/*.mjs' --reporter=text --reporter=json --reporter=json-summary --report-dir=coverage --check-coverage --statements=85 --lines=85 --branches=85 --functions=85 npm test && node scripts/check-coverage-scope.mjs --check coverage/coverage-summary.json",
+    "test:e2e": "node scripts/check-e2e-coverage.mjs && playwright test --config=e2e/playwright.config.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -18,8 +23,9 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "SKILLS_SOURCES.json",
     "README.md",
-    "README.zh-CN.md",
+    "README.en.md",
     "CHANGELOG.md",
     "CHANGELOG.zh-CN.md"
   ],
@@ -44,12 +50,45 @@
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": ">=0.1.0-rc.6 <0.3.0"
   },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "c8": "^12.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "overrides": {
+    "c8": {
+      "test-exclude": {
+        "glob": "14.0.2",
+        "minimatch": "11.0.1"
+      }
+    }
+  },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kadaliao/dsh-bots.git"
+    "url": "git+https://github.com/naodeng/dsh-qa-team.git"
   },
-  "homepage": "https://github.com/kadaliao/dsh-bots#readme",
-  "bugs": "https://github.com/kadaliao/dsh-bots/issues",
+  "homepage": "https://github.com/naodeng/dsh-qa-team#readme",
+  "bugs": "https://github.com/naodeng/dsh-qa-team/issues",
   "license": "MIT",
-  "keywords": ["dsh", "deepseek-harness", "dsh-plugin", "bots", "agents", "multi-agent", "persona", "schedule", "mcp", "computer-use", "memory", "usage", "kanban", "projects", "github", "github-enterprise"]
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "bots",
+    "qa",
+    "testing",
+    "agents",
+    "multi-agent",
+    "persona",
+    "schedule",
+    "mcp",
+    "computer-use",
+    "memory",
+    "usage",
+    "kanban",
+    "projects",
+    "github",
+    "github-enterprise"
+  ]
 }

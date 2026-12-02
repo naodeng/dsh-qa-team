@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -188,7 +188,7 @@ function fakeChannels() {
 }
 
 /** The plugin on a fresh (or given) home, with a fake Harness and fake chat connectors. */
-function boot({ home, pre, config = {}, ...deps } = {}) {
+function boot({ home, projectHome, pre, config = {}, seedPrimary = true, ...deps } = {}) {
   const before = process.env.DSH_HOME;
   process.env.DSH_HOME = home ?? mkdtempSync(join(tmpdir(), 'bots-routing-'));
   try {
@@ -196,13 +196,94 @@ function boot({ home, pre, config = {}, ...deps } = {}) {
     pre?.(h);
     const fake = fakeChannels();
     const { services: _services, ...rest } = deps;
-    const api = apply(h.ctx, config, { prices: false, sweep: false, startupPumpMs: 5, loadConnector: fake.load, typingEveryMs: 5, complete: async () => ({ text: '{}', usage: {} }), ...rest });
+    const api = apply(h.ctx, config, { prices: false, sweep: false, startupPumpMs: 5, loadConnector: fake.load, typingEveryMs: 5, complete: async () => ({ text: '{}', usage: {} }), ...rest, ...(projectHome ? { home: projectHome } : {}) });
+    if (seedPrimary && !api.store.primary()) api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' }, { createdBy: 'user' });
     const call = (name, args, sessionId) => h.tools.get(name).execute(args, { agent: h.agentsById.get(sessionId) ?? { session: { id: sessionId } } });
     return { h, api, fake, call, home: process.env.DSH_HOME, dispose: () => h.effects.forEach((d) => d()) };
   } finally {
     process.env.DSH_HOME = before;
   }
 }
+
+test('ticket sessions follow a Host-selected id and use the controller title fallback', async () => {
+  let renameRequest;
+  let selected;
+  const env = boot({ pre(h) {
+    const controller = h.services.sessionController;
+    const agent = h.addAgent('ticket-session-placeholder');
+    agent.model.select = (model) => { selected = model; };
+    h.services.sessionController = {
+      ...controller,
+      async create(args) {
+        if (args.sessionId.startsWith('ticket-')) return { sessionId: 'ticket-session-from-host' };
+        return controller.create(args);
+      },
+      async resolveAgent(id) {
+        if (id === 'ticket-session-from-host') {
+          agent.id = id;
+          agent.session = { id };
+          h.agentsById.set(id, agent);
+          return { agent };
+        }
+        return controller.resolveAgent(id);
+      },
+      async rename(args) { renameRequest = args; },
+    };
+  } });
+  try {
+    const worker = env.api.store.save({ name: 'Forge', model: { provider: 'magpie', model: 'coder' } });
+    const sid = await env.api.userSend(env.api.store.find('atlas'), 'Fix the release build.');
+    const [result] = await env.h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Fix the release build.' } }] });
+    await settle();
+    const task = env.api.tickets.get(result.ticket.id);
+    assert.equal(task.sessionId, 'ticket-session-from-host');
+    assert.equal(env.api.botOfSession(task.sessionId).id, worker.id);
+    assert.deepEqual(renameRequest, { sessionId: task.sessionId, title: task.title });
+    assert.deepEqual(selected, { provider: 'magpie', model: 'coder' });
+  } finally {
+    env.dispose();
+  }
+});
+
+test('malformed Host Agent status payloads are ignored', async () => {
+  const env = boot();
+  const bot = env.api.store.find('atlas');
+  const { sessionId } = await env.api.routes.open.post({ id: bot.id });
+  const badArgs = new Proxy({}, { get() { throw new Error('invalid tool arguments'); } });
+  const badEvent = { type: 'tool/call', seq: 99, time: Date.now(), data: { callId: 'bad', name: 'read', arguments: badArgs } };
+  assert.doesNotThrow(() => env.h.emit('session/event', env.h.agentsById.get(sessionId).session, badEvent));
+  const badStatus = Object.defineProperty({}, 'agent', { get() { throw new Error('broken status payload'); } });
+  assert.doesNotThrow(() => env.h.emit('agent/status', badStatus));
+  env.dispose();
+});
+
+test('a task still receives its assignment when title and model setup fail', async () => {
+  const env = boot({ pre(h) {
+    const controller = h.services.sessionController;
+    h.services.sessionController = {
+      ...controller,
+      async create(args) {
+        const created = await controller.create(args);
+        if (args.sessionId.startsWith('ticket-')) h.agentsById.get(args.sessionId).model.select = () => { throw new Error('model is unavailable'); };
+        return created;
+      },
+      async rename() { throw new Error('title service is unavailable'); },
+    };
+  } });
+  try {
+    const worker = env.api.store.save({ name: 'Forge', model: { provider: 'magpie', model: 'coder' } });
+    const sid = await env.api.userSend(env.api.store.find('atlas'), 'Check the QA report.');
+    const [result] = await env.h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the QA report.' } }] });
+    const task = env.api.tickets.get(result.ticket.id);
+    const agent = env.h.agentsById.get(task.sessionId);
+    assert.equal(task.ended, undefined);
+    assert.ok(task.startedAt);
+    assert.ok(agent.deliveries.some((delivery) => /New task .*Check the QA report/.test(textOfMsg(delivery.message))));
+    assert.equal(env.api.botOfSession(task.sessionId).id, worker.id);
+  } finally {
+    env.dispose();
+  }
+});
 
 /** Atlas gets a Telegram channel with Kada (chat 42) and Lin (chat 43) paired. */
 async function withTelegram(env) {
@@ -245,7 +326,7 @@ test('hiring a team with no dispatcher makes one first: the team never brings it
   const home = mkdtempSync(join(tmpdir(), 'bots-routing-'));
   mkdirSync(join(home, 'cache', 'bots'), { recursive: true });
   writeFileSync(join(home, 'cache', 'bots', 'seeded'), '1');
-  const env = boot({ home });
+  const env = boot({ home, seedPrimary: false });
   try {
     assert.equal(env.api.store.list().length, 0);
     const r = await env.api.routes['teams/hire'].post({ id: 'research', lang: 'en' });
@@ -261,9 +342,11 @@ test('hiring a team with no dispatcher makes one first: the team never brings it
 });
 
 test('0.15: a team hired with 0.11.1–0.14 gets its lead at start, once, and its routine as 0.15 words it', async () => {
+  const { TEAMS_0_11 } = await import('../lib/teams-0.11.mjs');
   const { TEAMS_0_14 } = await import('../lib/teams-0.14.mjs');
   const { TEAMS } = await import('../lib/teams.mjs');
   const entries = [];
+  let failCatalogAfterEdit = false;
   const scheduleService = {
     async create(req) {
       const e = { id: `sch-${entries.length + 1}`, title: req.title, prompt: req.prompt, kind: 'weekly', status: 'active', target: req.target };
@@ -271,15 +354,21 @@ test('0.15: a team hired with 0.11.1–0.14 gets its lead at start, once, and it
       return e;
     },
     async catalog() {
+      if (failCatalogAfterEdit) {
+        failCatalogAfterEdit = false;
+        throw new Error('schedule catalog temporarily unavailable');
+      }
       return entries;
     },
-    async edit({ id, patch }) {
+    async edit({ id, action, patch }) {
       const e = entries.find((x) => x.id === id);
-      Object.assign(e, patch);
+      if (action === 'delete') entries.splice(entries.indexOf(e), 1);
+      else Object.assign(e, patch);
+      failCatalogAfterEdit = true;
       return e;
     },
   };
-  const env = boot({ services: { schedule: scheduleService } });
+  const env = boot({ services: { schedule: scheduleService }, startupPumpMs: 60_000 });
   try {
     const { api } = env;
     const was = TEAMS_0_14.dev.bots.builder;
@@ -287,8 +376,12 @@ test('0.15: a team hired with 0.11.1–0.14 gets its lead at start, once, and it
     const builder = api.store.save({ name: 'Builder', handle: 'builder', team: 'dev', persona: was.persona.en, bio: was.bio.en });
     const tester = api.store.save({ name: 'Tester', handle: 'tester', team: 'dev' });
     api.store.save({ name: 'Quill', handle: 'quill', team: 'content', persona: 'Mine.' });
+    const oldEditor = TEAMS_0_11.content.editor;
+    const editor = api.store.save({ name: 'Editor', handle: 'editor', team: 'content', sessionId: 'sess-editor', persona: oldEditor.persona.en, bio: oldEditor.bio.en });
     const plan = TEAMS_0_14.content.desk[0];
     entries.push({ id: 'plan', title: plan.title.en, prompt: plan.prompt.en, kind: 'weekly', status: 'active', target: { kind: 'session', sessionId: atlas.sessionId ?? 'sess-atlas' } });
+    const oldTask = oldEditor.tasks[0];
+    entries.push({ id: 'old-plan', title: oldTask.title.en, prompt: oldTask.prompt.en, kind: 'weekly', status: 'active', target: { kind: 'session', sessionId: editor.sessionId } });
     api.store.patch(atlas.id, { sessionId: entries[0].target.sessionId });
     const first = await api.migrateTeams();
     assert.deepEqual(first.leads.bots.map((b) => b.id).sort(), [builder.id, api.store.find('quill').id].sort());
@@ -302,6 +395,16 @@ test('0.15: a team hired with 0.11.1–0.14 gets its lead at start, once, and it
     const again = await api.migrateTeams();
     assert.deepEqual(again.leads, { bots: [], edits: [] });
     assert.equal(api.store.get(builder.id).lead, undefined);
+  } finally {
+    env.dispose();
+  }
+});
+
+test('Host state keeps zero need counts when the needs store cannot be read', () => {
+  const env = boot({ startupPumpMs: 60_000 });
+  try {
+    mkdirSync(join(env.home, 'cache', 'bots', 'needs.json'), { recursive: true });
+    assert.deepEqual(env.api.state().needs, { waiting: 0, working: 0 });
   } finally {
     env.dispose();
   }
@@ -467,6 +570,38 @@ test('with report_to "me", each result returns through the Router to its own cha
   s.dispose();
 });
 
+test('bot_recall reads a recent chat thread that has no task subscribers', async () => {
+  const env = boot();
+  const tg = await withTelegram(env);
+  tg.say('42', 40, 'Check the account lockout behavior.');
+  await settle();
+  const sid = env.api.store.find('atlas').sessionId;
+  const result = await env.call('bot_recall', { ref: `thread/${tg.key('42')}` }, sid);
+
+  assert.equal(result.thread.key, tg.key('42'));
+  assert.equal(result.total, 0);
+  env.dispose();
+});
+
+test('a report still reaches its requester when posting it back to the originating chat throws', async () => {
+  const s = await twoChats();
+  const { api, h, tb, sid, call } = s;
+  const warnings = [];
+  const post = api.channels.post;
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  api.channels.post = () => { throw new Error('chat transport failed'); };
+  try {
+    await call('bot_send_message', { status: 'done', text: 'Release notes are ready.' }, tb.sessionId);
+    const router = h.agentsById.get(sid);
+    assert.ok(router.deliveries.some((delivery) => /Release notes are ready\./.test(textOfMsg(delivery.message))), 'the Router receives the requester fallback');
+    assert.ok(warnings.some((message) => /report on task .* was not posted to its chat: chat transport failed/.test(message)));
+    assert.equal(api.tickets.get(tb.id).ended.outcome, 'done', 'the report completes the task despite the chat failure');
+  } finally {
+    api.channels.post = post;
+    s.dispose();
+  }
+});
+
 test('a follow-up on a subscribed Thread goes to the task; the Router only gets an injected notice, which adds no Thread', async () => {
   // Lin's chat has topics: the task belongs to topic t9, not to the whole chat.
   const s = await twoChats({ topic: 't9' });
@@ -507,6 +642,37 @@ test('a follow-up on a subscribed Thread goes to the task; the Router only gets 
   assert.equal(api.tickets.get(tb.id).ended, undefined);
   assert.equal((await api.request('GET', `/__dsh_bots/tickets/${tb.id}`)).stage, 'working');
   s.dispose();
+});
+
+test('a failed task follow-up is logged, and a failed Router notice does not undo a delivered follow-up', async () => {
+  const s = await twoChats({ topic: 't9' });
+  const { api, h, tg, router, tb } = s;
+  const worker = h.agentsById.get(tb.sessionId);
+  const steer = worker.steer;
+  const inject = router.inject;
+  const warn = h.ctx.logger.warn;
+  const warnings = [];
+  h.ctx.logger.warn = (message) => warnings.push(message);
+
+  try {
+    worker.steer = () => { throw new Error('worker inbox unavailable'); };
+    tg.say('43', 15, 'This follow-up cannot reach the worker.', 't9');
+    await settle();
+    assert.ok(warnings.some((message) => message.includes(`a follow-up did not reach task ${tb.id}: worker inbox unavailable`)));
+    assert.ok(!api.store.messages({ bot: api.store.find('scout').id }).some((message) => message.text === 'This follow-up cannot reach the worker.'));
+
+    worker.steer = steer;
+    router.inject = () => { throw new Error('dispatcher notice unavailable'); };
+    tg.say('43', 16, 'This follow-up reaches the worker.', 't9');
+    await settle();
+    assert.ok(warnings.some((message) => message.includes('the follow-up notice for @atlas: dispatcher notice unavailable')));
+    assert.ok(worker.deliveries.some((delivery) => textOfMsg(delivery.message).endsWith('This follow-up reaches the worker.')));
+  } finally {
+    worker.steer = steer;
+    router.inject = inject;
+    h.ctx.logger.warn = warn;
+    s.dispose();
+  }
 });
 
 test('in a whole chat (a private chat) a task takes a message only while its question is unanswered; anything else is the Router\'s', async () => {
@@ -679,6 +845,79 @@ test('the watchdog: a quiet worker gets one status check, then is stalled and it
   env.dispose();
 });
 
+test('watch logs a delivered requester reminder when saving its timestamp fails', async () => {
+  const clock = { t: Date.now() };
+  const env = boot({ now: () => clock.t });
+  const s = await twoChats({ relay: true }, env);
+  const { api, h, router, ta, tb, call } = s;
+  const warnings = [];
+  const warn = h.ctx.logger.warn;
+  const patchTicket = api.tickets.patch;
+  await call('bot_send_message', { status: 'done', text: 'Login fixed.' }, ta.sessionId);
+  await call('bot_send_message', { status: 'done', text: 'Release notes ready.' }, tb.sessionId);
+  await settle();
+  api.tickets.patch = (id, changes) => {
+    if (changes?.remindedAt) throw new Error('ticket store unavailable');
+    return patchTicket(id, changes);
+  };
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  try {
+    clock.t += 2 * 60_000;
+    await api.watch(clock.t);
+    assert.ok(router.deliveries.some((delivery) => /^\[Reminder\]/.test(textOfMsg(delivery.message))));
+    assert.ok(warnings.some((message) => /reminder for .*ticket store unavailable/.test(message)));
+  } finally {
+    api.tickets.patch = patchTicket;
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
+test('watchdog treats unavailable job and subagent registries as no background work', async () => {
+  const clock = { t: Date.now() };
+  const env = boot({
+    now: () => clock.t,
+    services: {
+      jobs: { list() { throw new Error('job registry unavailable'); } },
+      subagents: { listChildren() { throw new Error('subagent registry unavailable'); } },
+    },
+  });
+  const { h, api } = env;
+  api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Check the release package');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the release package.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  await h.step(task.sessionId, { answer: 'I am checking it.' });
+
+  clock.t += 21 * 60_000;
+  await api.ticketUpkeep(clock.t);
+
+  assert.ok(h.agentsById.get(task.sessionId).deliveries.some((delivery) => /\[Status check\]/.test(textOfMsg(delivery.message))));
+  assert.equal(api.tickets.get(task.id).nudgedAt, clock.t);
+  env.dispose();
+});
+
+test('watchdog logs a failure to resolve an idle worker while sending its status check', async () => {
+  const clock = { t: Date.now() };
+  const env = boot({ now: () => clock.t });
+  const { h, api } = env;
+  const warnings = [];
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Check the staging response');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the staging response.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  await h.step(task.sessionId, { answer: 'I am checking it.' });
+  h.services.sessionController.resolveAgent = () => { throw new Error('session lookup failed'); };
+  clock.t += 21 * 60_000;
+
+  await api.ticketUpkeep(clock.t);
+
+  assert.equal(api.tickets.get(task.id).nudgedAt, clock.t);
+  assert.ok(warnings.some((message) => new RegExp(`watchdog on task ${task.id}: session lookup failed`).test(message)));
+  env.dispose();
+});
+
 test('a temporary error is retried after 15, 30 and 60 s, then the task fails; other errors fail at once (injected timers)', async () => {
   const timers = [];
   const env = boot({ setTimeout: (fn, ms) => (timers.push({ fn, ms }), timers.length), clearTimeout: () => {} });
@@ -724,6 +963,28 @@ test('a temporary error is retried after 15, 30 and 60 s, then the task fails; o
   h.emit('agent/error', { agent: h.agentsById.get(other.sessionId), turn: 1, step: 1, error: Object.assign(new Error('insufficient_quota'), { status: 429 }) });
   await settle();
   assert.equal(api.tickets.get(other.id).ended.outcome, 'failed');
+  env.dispose();
+});
+
+test('ticket errors report nested messages, string errors, and a fallback for empty error objects', async () => {
+  const env = boot();
+  const { h, api } = env;
+  for (const name of ['Forge', 'Scout', 'Writer']) api.store.save({ name });
+  const sid = await api.userSend(api.store.find('atlas'), 'Handle three worker failures');
+  const opened = await h.step(sid, {
+    calls: ['forge', 'scout', 'writer'].map((handle) => ({ name: 'bot_send_message', args: { to: `@${handle}`, text: `Work for ${handle}` } })),
+  });
+  const failures = [
+    { ticket: api.tickets.get(opened[0].ticket.id), error: { error: { message: 'nested provider failure' } }, expected: 'nested provider failure' },
+    { ticket: api.tickets.get(opened[1].ticket.id), error: 'upstream returned no details', expected: 'upstream returned no details' },
+    { ticket: api.tickets.get(opened[2].ticket.id), error: {}, expected: 'the model call failed' },
+  ];
+  for (const failure of failures) {
+    h.emit('agent/error', { agent: h.agentsById.get(failure.ticket.sessionId), turn: 1, step: 1, error: failure.error });
+  }
+  await settle();
+  assert.deepEqual(failures.map(({ ticket }) => api.tickets.get(ticket.id).error), failures.map(({ expected }) => expected));
+  assert.ok(failures.every(({ ticket }) => api.tickets.get(ticket.id).ended.outcome === 'failed'));
   env.dispose();
 });
 
@@ -801,6 +1062,50 @@ test('a turn that fails after Harness\'s retries says so in the panel and the tu
   await api.watch(clock.t);
   assert.equal(router.deliveries.slice(before).filter((d) => /^\[Reminder\]/.test(textOfMsg(d.message))).length, 1);
   env.dispose();
+});
+
+test('a failed turn names every chat when two chats are waiting for the same answer', async () => {
+  const env = boot();
+  const tg = await withTelegram(env);
+  try {
+    tg.say('42', 20, 'Check the login fix.');
+    tg.say('43', 21, 'Check the release notes.');
+    await settle();
+    const sid = env.api.store.find('atlas').sessionId;
+    const agent = env.h.agentsById.get(sid);
+    const claimed = agent.inbox.nextTurn.splice(0);
+    await env.h.step(sid, { claim: claimed, end: { kind: 'error', error: { message: 'Gateway timeout' } } });
+    await settle();
+    assert.deepEqual(tg.c.sent.map((message) => message.chatId), ['42', '43']);
+    assert.ok(tg.c.sent.every((message) => /Gateway timeout/.test(message.text)));
+  } finally {
+    env.dispose();
+  }
+});
+
+test('a failed turn logs when one chat cannot receive its error notice', async () => {
+  const env = boot();
+  const tg = await withTelegram(env);
+  const warnings = [];
+  const warn = env.h.ctx.logger.warn;
+  try {
+    tg.say('42', 30, 'Check the login fix.');
+    tg.say('43', 31, 'Check the release notes.');
+    await settle();
+    env.h.ctx.logger.warn = (message) => warnings.push(message);
+    const sid = env.api.store.find('atlas').sessionId;
+    const unavailable = 'telegram:missing/app:44';
+    env.api.channels.noteInput(sid, { threadKey: unavailable, origin: { kind: 'telegram', appKey: 'missing/app', chatId: '44', threadKey: unavailable } });
+    const agent = env.h.agentsById.get(sid);
+    const claimed = agent.inbox.nextTurn.splice(0);
+    await env.h.step(sid, { claim: claimed, end: { kind: 'error', error: { message: 'Gateway timeout' } } });
+    await settle();
+    assert.deepEqual(tg.c.sent.map((message) => message.chatId), ['42', '43']);
+    assert.ok(warnings.some((message) => /failure notice .* did not reach .*is not connected/.test(message)));
+  } finally {
+    env.h.ctx.logger.warn = warn;
+    env.dispose();
+  }
 });
 
 test('the failure notice speaks the bot\'s language', async () => {
@@ -910,6 +1215,30 @@ test('after a restart: a worker cut off mid-turn gets one recovery note; a repla
   await fourth.api.startup();
   assert.equal(fourth.h.agentsById.get(t.sessionId).deliveries.length, 0);
   fourth.dispose();
+});
+
+test('a task history read failure is logged during recovery without preventing startup', async () => {
+  const first = boot();
+  first.api.store.save({ name: 'Forge' });
+  const sid = await first.api.userSend(first.api.store.find('atlas'), 'Inspect the API response');
+  const [opened] = await first.h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Inspect the API response.' } }] });
+  const task = first.api.tickets.get(opened.ticket.id);
+  first.api.tickets.flush();
+  first.dispose();
+
+  const warnings = [];
+  const again = boot({
+    home: first.home,
+    history: async () => { throw new Error('history service unavailable'); },
+    pre(h) { h.ctx.logger.warn = (message) => warnings.push(message); },
+  });
+  try {
+    await again.api.startup();
+    assert.ok(warnings.some((message) => new RegExp(`recovering task ${task.id}: history service unavailable`).test(message)));
+    assert.equal(again.api.tickets.get(task.id).ended, undefined, 'the working ticket remains available after the failed history read');
+  } finally {
+    again.dispose();
+  }
 });
 
 test('a lone dispatcher works hands-on; with a teammate it routes, and alone again it is hands-on again', async () => {
@@ -1030,6 +1359,57 @@ test('0.10.1: a note for a conversation in the middle of a turn waits for its en
   env.dispose();
 });
 
+test('a held note that cannot be injected at turn end is logged and does not escape the event handler', async () => {
+  const env = boot();
+  const { h, api, call } = env;
+  const infos = [];
+  api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Fix the cookie bug');
+  const router = h.agentsById.get(sid);
+  const [r] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Fix the cookie bug.' } }] });
+  const worker = api.tickets.get(r.ticket.id);
+  const originalInfo = h.ctx.logger.info;
+  const originalInject = router.inject;
+  router.status = 'running';
+  router.inject = () => { throw new Error('inbox unavailable'); };
+  h.ctx.logger.info = (line) => infos.push(line);
+  try {
+    await call('bot_send_message', { status: 'done', text: 'Fixed the cookie bug.' }, worker.sessionId);
+    router.status = 'idle';
+    assert.doesNotThrow(() => h.emit('agent/status', { agent: router, status: 'idle' }));
+    assert.ok(infos.some((line) => /a held note did not reach .*inbox unavailable/.test(line)));
+  } finally {
+    router.inject = originalInject;
+    h.ctx.logger.info = originalInfo;
+    env.dispose();
+  }
+});
+
+test('a completed task stays completed when its requester cannot receive the notice', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const warnings = [];
+  api.store.save({ name: 'Forge' });
+  const requester = await api.userSend(api.store.find('atlas'), 'Fix the login issue.');
+  const [opened] = await h.step(requester, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Fix the login issue.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  const agent = h.agentsById.get(requester);
+  const inject = agent.inject;
+  const warn = h.ctx.logger.warn;
+  agent.inject = () => { throw new Error('requester inbox unavailable'); };
+  h.ctx.logger.warn = (line) => warnings.push(line);
+  try {
+    await env.call('bot_send_message', { status: 'done', text: 'Login is fixed.' }, task.sessionId);
+    await settle();
+    assert.equal(api.tickets.get(task.id).ended.outcome, 'done');
+    assert.ok(warnings.some((line) => new RegExp(`notice about task ${task.id} did not reach its requester: requester inbox unavailable`).test(line)));
+  } finally {
+    agent.inject = inject;
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
 test('personas: a worker home in router mode expects reports; hands-on text is unchanged; every tool they name exists', async () => {
   const atlas = { id: 'a', name: 'Atlas', handle: 'atlas', role: 'primary', persona: '', skills: [] };
   const forge = { id: 'f', name: 'Forge', handle: 'forge', role: 'bot', persona: '', skills: [] };
@@ -1044,10 +1424,14 @@ test('personas: a worker home in router mode expects reports; hands-on text is u
   assert.equal(personaText(atlas, roster, { dispatcher: 'router', tickets: true }), personaText(atlas, roster, { dispatcher: 'router' }));
   const env = boot();
   for (const name of ['bot_reply', 'bot_recall', 'bot_ticket']) assert.ok(env.h.tools.has(name), name);
-  assert.deepEqual(Object.keys(env.h.tools.get('bot_reply').parameters).sort(), ['text', 'thread', 'ticket']);
-  assert.deepEqual(Object.keys(env.h.tools.get('bot_recall').parameters).sort(), ['offset', 'ref']);
-  assert.deepEqual(Object.keys(env.h.tools.get('bot_ticket').parameters).sort(), ['action', 'id']);
-  assert.deepEqual(env.h.tools.get('bot_ticket').parameters.action.enum, ['stop', 'close', 'retry', 'status']);
+  const properties = (name) => {
+    const parameters = env.h.tools.get(name).parameters;
+    return parameters.properties ?? parameters;
+  };
+  assert.deepEqual(Object.keys(properties('bot_reply')).sort(), ['text', 'thread', 'ticket']);
+  assert.deepEqual(Object.keys(properties('bot_recall')).sort(), ['offset', 'ref']);
+  assert.deepEqual(Object.keys(properties('bot_ticket')).sort(), ['action', 'id']);
+  assert.deepEqual(properties('bot_ticket').action.enum, ['stop', 'close', 'retry', 'status']);
   const router = personaText(atlas, roster, { dispatcher: 'router' });
   for (const name of [...router.matchAll(/`(bot_[a-z_]+)`/g)].map((m) => m[1])) assert.ok(env.h.tools.has(name), name);
   env.dispose();
@@ -1107,6 +1491,46 @@ test('bot_recall: a task conversation reads its task, parent, sub-tasks and Thre
   f.dispose();
 });
 
+test('bot_recall formats stored session history and safely skips empty or private control lines', async () => {
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const history = [
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Review the API.' }] } },
+    { type: 'user/message', data: { source: { kind: 'agent-message' }, content: [{ type: 'text', text: 'Worker context.' }] } },
+    { type: 'user/message', data: { content: [] } },
+    { type: 'assistant/message', data: { message: { content: [
+      { type: 'text', text: 'I found the regression.' },
+      { type: 'text', text: 'NO_REPLY' },
+      { type: 'tool-call', name: 'search', argsRaw: '{"query":"API"}' },
+      { type: 'tool-call', toolName: 'edit', input: { path: 'src/api.js' } },
+      { type: 'tool-call', name: 'broken', args: cyclic },
+    ] } } },
+    { type: 'tool/result', data: { content: [{ type: 'text', text: 'Found one failing assertion.' }] } },
+    { type: 'tool/result', data: { content: [] } },
+    { type: 'session/other', data: {} },
+  ];
+  const env = boot({ history: async () => history });
+  try {
+    const { h, api, call } = env;
+    api.store.save({ name: 'Forge' });
+    const requester = await api.userSend(api.store.find('atlas'), 'Review the API regression');
+    const [opened] = await h.step(requester, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Review the API.' } }] });
+    const transcript = await call('bot_recall', { ref: `ticket/${opened.ticket.id}/transcript` }, requester);
+    const lines = JSON.parse(transcript.text).text;
+    assert.match(lines, /\[user\] Review the API\./);
+    assert.match(lines, /\[message\] Worker context\./);
+    assert.match(lines, /\[assistant\] I found the regression\./);
+    assert.doesNotMatch(lines, /NO_REPLY/);
+    assert.match(lines, /\[tool\] search \{"query":"API"\}/);
+    assert.match(lines, /\[tool\] edit \{"path":"src\/api\.js"\}/);
+    assert.match(lines, /\[tool\] broken $/m);
+    assert.match(lines, /\[result\] Found one failing assertion\./);
+    assert.doesNotMatch(lines, /session\/other/);
+  } finally {
+    env.dispose();
+  }
+});
+
 test('bot_ticket: the requester or Router acts on a task; a task conversation only on its own sub-tasks', async () => {
   const f = await family();
   const { call, h, api, sid, p, c, s } = f;
@@ -1136,8 +1560,92 @@ test('bot_ticket: the requester or Router acts on a task; a task conversation on
   assert.equal(closed.ticket.stage, 'done');
   // A task the user stopped stays stopped for a bot's retry.
   await api.request('POST', `/__dsh_bots/tickets/${p.id}/stop`, {});
+  await api.request('POST', `/__dsh_bots/tickets/${p.id}/stop`, {});
+  assert.equal(api.tickets.get(p.id).ended.outcome, 'stopped', 'repeating stop keeps the task stopped and releases its slot idempotently');
   await assert.rejects(call('bot_ticket', { id: p.id, action: 'retry' }, sid), /stopped by the user/);
   f.dispose();
+});
+
+test('bot_ticket status explains queued and ended tasks', async () => {
+  const env = boot();
+  const { api, h, call } = env;
+  api.store.save({ name: 'Forge' });
+  api.store.save({ name: 'Scout' });
+  api.routes.settings.post({ patch: { tickets: { maxWorking: 1 } } });
+  const atlas = api.store.find('atlas');
+  const sid = await api.userSend(atlas, 'Review the sign-in changes and release notes.');
+  const [first] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Review the sign-in changes.' } }] });
+  const [second] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@scout', text: 'Review the release notes.' } }] });
+
+  assert.equal(api.tickets.get(second.ticket.id).startedAt, undefined, 'the second task waits while the only worker slot is occupied');
+  const queued = await call('bot_ticket', { id: second.ticket.id, action: 'status' }, sid);
+  assert.match(queued.text, /is queued: it has not started yet/);
+
+  api.tickets.end(first.ticket.id, { by: 'user', outcome: 'done' });
+  const ended = await call('bot_ticket', { id: first.ticket.id, action: 'status' }, sid);
+  assert.match(ended.text, /there is no work to report on/);
+  env.dispose();
+});
+
+test('stopping a task remains effective when the Harness rejects cancellation', async () => {
+  const f = await family();
+  const worker = f.h.agentsById.get(f.c.sessionId);
+  worker.cancel = () => { throw new Error('the session is already closing'); };
+  try {
+    const stopped = await f.call('bot_ticket', { id: f.c.id, action: 'stop' }, f.p.sessionId);
+    assert.equal(stopped.ticket.stage, 'stopped');
+    assert.equal(f.api.tickets.get(f.c.id).ended.outcome, 'stopped');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a task error stays inside the Host when the ticket store cannot record its failure', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const warnings = [];
+  const warn = h.ctx.logger.warn;
+  const endTicket = api.tickets.end;
+  api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Check the release package.');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the release package.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  api.tickets.end = (id, details) => {
+    if (id === task.id) throw new Error('ticket store unavailable');
+    return endTicket(id, details);
+  };
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  try {
+    h.emit('agent/error', { agent: h.agentsById.get(task.sessionId), error: new Error('invalid model request') });
+    assert.equal(api.tickets.get(task.id).ended, undefined);
+    assert.ok(warnings.some((message) => /a task error: ticket store unavailable/.test(message)));
+  } finally {
+    api.tickets.end = endTicket;
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
+test('retrying a stopped ticket that never started returns it to the queue and pumps', async () => {
+  const env = boot();
+  const { h, api } = env;
+  api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Review five independent items');
+  const tasks = [];
+  for (let i = 1; i <= 5; i += 1) {
+    const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: `Review item ${i}.` } }] });
+    tasks.push(api.tickets.get(opened.ticket.id));
+  }
+  const queued = tasks[4];
+  assert.equal((await api.request('GET', `/__dsh_bots/tickets/${queued.id}`)).stage, 'queued');
+  await api.request('POST', `/__dsh_bots/tickets/${queued.id}/stop`, {});
+
+  await api.request('POST', `/__dsh_bots/tickets/${queued.id}/retry`, {});
+
+  const retried = await api.request('GET', `/__dsh_bots/tickets/${queued.id}`);
+  assert.equal(retried.stage, 'queued', 'the retried ticket waits for a free worker slot');
+  assert.equal(api.tickets.get(queued.id).startedAt, undefined, 'retrying an unstarted ticket does not invent a session');
+  env.dispose();
 });
 
 test('the watchdog leaves a task alone while a sub-task it waits for still works', async () => {
@@ -1261,6 +1769,66 @@ test('a full house: a bot\'s message to a started task waits for a slot (in orde
   assert.equal(again.api.tickets.get(t1).parked, undefined);
   assert.equal((await again.api.request('GET', `/__dsh_bots/tickets/${t1}`)).stage, 'working');
   again.dispose();
+});
+
+test('parked task messages stay queued when the worker rejects their delivery', async () => {
+  const env = boot();
+  const { h, api, call } = env;
+  for (const name of ['Forge', 'Scout', 'Quill']) api.store.save({ name });
+  await api.routes.settings.post({ patch: { tickets: { maxWorking: 1 } } });
+  const sid = await api.userSend(api.store.find('atlas'), 'Do three things');
+  await h.step(sid);
+  const open = async (to, text) => (await call('bot_send_message', { to, text }, sid)).ticket.id;
+  const t1 = await open('@forge', 'Task one');
+  const s1 = api.tickets.get(t1).sessionId;
+  await h.step(s1, { calls: [{ name: 'bot_send_message', args: { status: 'question', text: 'Which branch?' } }] });
+  await api.pump();
+  const t2 = await open('@scout', 'Task two');
+  const s2 = api.tickets.get(t2).sessionId;
+  await h.step(s2, { calls: [{ name: 'bot_send_message', args: { status: 'question', text: 'Which source?' } }] });
+  await api.pump();
+  const t3 = await open('@quill', 'Task three');
+  const s3 = api.tickets.get(t3).sessionId;
+
+  await call('bot_send_message', { ticket: t1, text: 'Use the current branch.' }, sid);
+  const parked = api.tickets.get(t1).parked;
+  assert.equal(parked.length, 1);
+  const warnings = [];
+  const warn = h.ctx.logger.warn;
+  h.ctx.logger.warn = (line) => warnings.push(line);
+  h.agentsById.get(s1).steer = () => { throw new Error('worker inbox unavailable'); };
+  try {
+    await h.step(s3, { calls: [{ name: 'bot_send_message', args: { status: 'question', text: 'Which test?' } }] });
+    await api.pump();
+    assert.deepEqual(api.tickets.get(t1).parked, parked, 'a failed send does not drop the pending message');
+    assert.ok(warnings.some((line) => /messages for task .* wait for the next try: worker inbox unavailable/.test(line)));
+    assert.equal(api.slots.holds(t1), false, 'the failed delivery gives the worker slot back');
+  } finally {
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
+test('queued tasks for a bot removed before launch stop without creating a Session', async () => {
+  const env = boot();
+  const { api, call } = env;
+  for (const name of ['Forge', 'Scout']) api.store.save({ name });
+  await api.routes.settings.post({ patch: { tickets: { maxWorking: 1 } } });
+  const sid = await api.userSend(api.store.find('atlas'), 'Do two things');
+  await env.h.step(sid);
+  const [first] = await env.h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'First task.' } }] });
+  const second = await call('bot_send_message', { to: '@scout', text: 'Second task.' }, sid);
+  const task = api.tickets.get(second.ticket.id);
+  assert.equal(task.startedAt, undefined);
+  assert.equal(task.sessionId, null);
+
+  api.store.remove(api.store.find('scout').id);
+  await call('bot_send_message', { status: 'done', text: 'Finished.' }, api.tickets.get(first.ticket.id).sessionId);
+  await api.pump();
+
+  const stopped = api.tickets.get(task.id);
+  assert.deepEqual([stopped.ended.by, stopped.ended.outcome, stopped.sessionId], ['system', 'stopped', null]);
+  env.dispose();
 });
 
 test('the Router passes a report on while it hands out the next step: its words reach the person; answering the task alone stays quiet', async () => {
@@ -1474,6 +2042,86 @@ test('removing a bot stops the tasks it asked for (they stay in the panel), and 
   env.dispose();
 });
 
+test('deleting a bot completes when archiving its home and task sessions fails', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const forge = api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Delegate the release check.');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the release package.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  const home = await api.userSend(forge, 'Check the staging build too.');
+  await h.step(home, { answer: 'Checking.' });
+  const attempts = [];
+  h.services.workspaceRegistry.archiveSession = async (sessionId) => {
+    attempts.push(sessionId);
+    throw new Error('workspace archive unavailable');
+  };
+
+  const result = await api.routes.delete.post({ id: forge.id });
+
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(attempts, [home, task.sessionId]);
+  assert.equal(api.store.get(forge.id), undefined);
+  assert.ok(api.tickets.get(task.id).archivedAt, 'the task remains archived in plugin storage');
+  env.dispose();
+});
+
+test('a panel follow-up reaches a sub-task when its parent cannot be read for board bookkeeping', async () => {
+  const env = boot();
+  const { h, api } = env;
+  api.store.save({ name: 'Forge' });
+  api.store.save({ name: 'Scout' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Review the release package.');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Review the release package.' } }] });
+  const parent = api.tickets.get(opened.ticket.id);
+  const [delegated] = await h.step(parent.sessionId, { calls: [{ name: 'bot_send_message', args: { to: '@scout', text: 'Check the package changelog.' } }] });
+  const child = api.tickets.get(delegated.ticket.id);
+  assert.equal(child.parentId, parent.id);
+  const getTicket = api.tickets.get;
+  let parentReadFailures = 2;
+  api.tickets.get = (id) => {
+    if (id === parent.id && parentReadFailures > 0) {
+      parentReadFailures -= 1;
+      throw new Error('parent record unavailable');
+    }
+    return getTicket(id);
+  };
+  try {
+    const added = await api.request('POST', `/__dsh_bots/tickets/${child.id}/message`, { text: 'Include the migration notes.' });
+    assert.equal(added.ok, true);
+    assert.ok(h.agentsById.get(child.sessionId).deliveries.some((delivery) => /Include the migration notes\./.test(textOfMsg(delivery.message))));
+  } finally {
+    api.tickets.get = getTicket;
+    env.dispose();
+  }
+});
+
+test('a ticket update still succeeds when refreshing its need encounters a read error', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const debug = [];
+  const log = h.ctx.logger.debug;
+  api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Review the login requirements.');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Review the login requirements.', need: 'Login requirements reviewed' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  const getTicket = api.tickets.get;
+  api.tickets.get = (id) => {
+    if (id === task.id) throw new Error('ticket store unavailable');
+    return getTicket(id);
+  };
+  h.ctx.logger.debug = (message) => debug.push(message);
+  try {
+    const changed = api.tickets.patch(task.id, { title: 'Review login coverage' });
+    assert.equal(changed.title, 'Review login coverage');
+    assert.ok(debug.some((message) => /a need's status: ticket store unavailable/.test(message)));
+  } finally {
+    api.tickets.get = getTicket;
+    h.ctx.logger.debug = log;
+    env.dispose();
+  }
+});
+
 test('an answer in a group without threads quotes the message that started the task, not the latest one there', async () => {
   const env = boot();
   const { h, api, call } = env;
@@ -1608,14 +2256,36 @@ test('per-Session records go with an archived task and with a topic left behind'
   env.dispose();
 });
 
+test('ticket upkeep preserves the archived ticket when the workspace service rejects session archiving', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const warnings = [];
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  api.store.save({ name: 'Forge' });
+  const sid = await api.userSend(api.store.find('atlas'), 'Fix the login issue');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Fix the login issue.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  await h.step(task.sessionId, { calls: [{ name: 'bot_send_message', args: { status: 'done', text: 'Login fixed.' } }] });
+  for (const run of [...api.openTasks.values()]) api.finishTask(run);
+  await api.routes.settings.post({ patch: { tickets: { archiveHours: 0 } } });
+  h.services.workspaceRegistry.archiveSession = async () => { throw new Error('workspace archive unavailable'); };
+
+  await api.ticketUpkeep(Date.now() + 1000);
+
+  assert.ok(api.tickets.get(task.id).archivedAt, 'ticket data is archived after the cleanup attempt');
+  assert.ok(warnings.some((message) => /archiving the conversation of task .* workspace archive unavailable/.test(message)));
+  env.dispose();
+});
+
 // --- questions a bot asks (ask_user_question): the panel sees and answers them -------------------
 
 /** A user-questions error as the Harness raises it (`UserQuestionError`). */
 const questionError = (code) => Object.assign(new Error(code), { name: 'UserQuestionError', code });
 const noWindow = () => Promise.reject(questionError('NO_PROVIDER'));
 /** One `ask_user_question` through the plugin's answerer; `native` stands for the rest of the chain (the Harness window). */
-function askUser(h, agent, questions, { native = () => new Promise(() => {}), signal, wait } = {}) {
+function askUser(h, agent, questions, { native = () => new Promise(() => {}), signal, wait, freezeRequest = false } = {}) {
   const request = { questions, agent, ...(signal ? { signal } : {}), ...(wait ? { wait } : {}) };
+  if (freezeRequest) Object.freeze(request);
   const [answerer] = h.listeners['user-questions/request'];
   return { request, out: answerer(request, () => native(request)) };
 }
@@ -1726,8 +2396,9 @@ test('approvals and plan reviews show in the panel as waiting in the conversatio
 // --- tool approvals (Harness's `approval/request`): the panel sees and answers them (Bots 0.17.2) --------
 
 /** One tool approval through the plugin's answerer, shaped as Harness's tools pipeline sends it; `native` stands for the window's card. */
-function approve(h, agent, { toolName = 'write', callId = 'call-1', reason, displayReason, signal, native = () => new Promise(() => {}) } = {}) {
+function approve(h, agent, { toolName = 'write', callId = 'call-1', reason, displayReason, signal, native = () => new Promise(() => {}), freezeRequest = false } = {}) {
   const request = { agent, toolName, ...(callId ? { callId } : {}), ...(reason ? { reason } : {}), ...(displayReason ? { displayReason } : {}), ...(signal ? { signal } : {}) };
+  if (freezeRequest) Object.freeze(request);
   const [answerer] = h.listeners['approval/request'];
   return { request, out: answerer(request, () => native(request)) };
 }
@@ -1795,6 +2466,60 @@ test('a tool approval the window answers, the call withdraws, or the window fail
   // The window fails: closed, as Harness's own answerer fails.
   const third = approve(h, agent, { native: () => Promise.reject(new Error('the window went away')) });
   assert.equal(await third.out, 'unavailable');
+  assert.deepEqual(api.state().asks, []);
+  env.dispose();
+});
+
+test('questions keep working with a frozen Harness request and clean up a synchronous window failure', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const agent = h.agentsById.get(await api.userSend(api.store.find('atlas'), 'Plan the launch'));
+  const frozen = askUser(h, agent, DB_QUESTION, { freezeRequest: true, native: () => Promise.reject(new Error('window unavailable')) });
+  assert.equal(Object.isFrozen(frozen.request), true);
+  await assert.rejects(frozen.out, /window unavailable/);
+  assert.deepEqual(api.state().asks, []);
+
+  const thrown = askUser(h, agent, DB_QUESTION, { native: () => { throw new Error('window handler failed'); } });
+  await assert.rejects(thrown.out, /window handler failed/);
+  assert.deepEqual(api.state().asks, []);
+  env.dispose();
+});
+
+test('a question stays open when its chat notice cannot be sent', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const agent = h.agentsById.get(await api.userSend(api.store.find('atlas'), 'Choose the database'));
+  const unavailable = 'telegram:missing/app:44';
+  api.channels.noteInput(agent.session.id, { threadKey: unavailable, origin: { kind: 'telegram', appKey: 'missing/app', chatId: '44', threadKey: unavailable } });
+  const info = [];
+  const log = h.ctx.logger.info;
+  const wait = new AbortController();
+  h.ctx.logger.info = (message) => info.push(message);
+  try {
+    const pending = askUser(h, agent, DB_QUESTION, { signal: wait.signal, native: noWindow });
+    await settle();
+    assert.equal(api.state().asks.length, 1);
+    assert.ok(info.some((message) => /question notice: .*is not connected/.test(message)));
+    wait.abort(new Error('question test complete'));
+    await assert.rejects(pending.out, /question test complete/);
+    assert.deepEqual(api.state().asks, []);
+  } finally {
+    h.ctx.logger.info = log;
+    env.dispose();
+  }
+});
+
+test('tool approvals tolerate frozen Harness requests and synchronous window failures', async () => {
+  const env = boot();
+  const { h, api } = env;
+  const agent = h.agentsById.get(await api.userSend(api.store.find('atlas'), 'Add a skill'));
+  const frozen = approve(h, agent, { freezeRequest: true });
+  assert.equal(Object.isFrozen(frozen.request), true);
+  assert.deepEqual(await decideRoute(api, api.state().asks[0].id, { outcome: 'rejected' }), { ok: true });
+  assert.equal(await frozen.out, 'rejected');
+
+  const thrown = approve(h, agent, { native: () => { throw new Error('window handler failed'); } });
+  assert.equal(await thrown.out, 'unavailable');
   assert.deepEqual(api.state().asks, []);
   env.dispose();
 });
@@ -1920,6 +2645,85 @@ test('a timed question past its wait stays answerable: the panel answers through
   assert.equal(api.state().asks[0].continued, true);
   h.emit('session/event', agent.session, { type: 'user/message', seq: 999, time: Date.now(), data: { id: 'm-reply', content: [{ type: 'text', text: '{}' }], source: { kind: 'user-question-reply', callId: 'call-2', outcome: 'answered' } } });
   assert.deepEqual(api.state().asks, []);
+  env.dispose();
+});
+
+test('a continued question needs both an answer service and a live session', async () => {
+  const timedAsk = async (env, agent, callId) => {
+    const wait = new AbortController();
+    const pending = askUser(env.h, agent, DB_QUESTION, { native: noWindow, signal: wait.signal, wait: { callId, timed: true } });
+    await settle();
+    wait.abort(questionError('ASK_TIMED_OUT'));
+    await assert.rejects(pending.out, /ASK_TIMED_OUT/);
+    return env.api.state().asks.at(-1);
+  };
+
+  const withoutService = boot({ startupPumpMs: 60_000 });
+  try {
+    const agent = withoutService.h.agentsById.get(await withoutService.api.userSend(withoutService.api.store.find('atlas'), 'Choose a database'));
+    const ask = await timedAsk(withoutService, agent, 'no-service');
+    assert.deepEqual(await answerRoute(withoutService.api, ask.id, [{ id: 'db', selected: ['Postgres'] }]), {
+      ok: false,
+      reason: 'the conversation is not running; answer the question there',
+    });
+    assert.equal(withoutService.api.state().asks[0].id, ask.id, 'the question remains available if the service returns');
+  } finally {
+    withoutService.dispose();
+  }
+
+  const withoutSession = boot({ services: { userQuestions: { answer: async () => true } }, startupPumpMs: 60_000 });
+  try {
+    const agent = withoutSession.h.agentsById.get(await withoutSession.api.userSend(withoutSession.api.store.find('atlas'), 'Choose a database'));
+    const ask = await timedAsk(withoutSession, agent, 'no-session');
+    withoutSession.h.agentsById.delete(agent.session.id);
+    assert.deepEqual(await answerRoute(withoutSession.api, ask.id, [{ id: 'db', selected: ['SQLite'] }]), {
+      ok: false,
+      reason: 'the conversation is not running; answer the question there',
+    });
+    assert.equal(withoutSession.api.state().asks[0].id, ask.id);
+  } finally {
+    withoutSession.dispose();
+  }
+});
+
+test('continued question answer errors distinguish an already queued reply from a stale answer and service failure', async () => {
+  const env = boot({ services: { userQuestions: { answer: async (_agent, callId) => {
+    if (callId === 'queued') throw questionError('REPLY_QUEUED');
+    if (callId === 'stale') return false;
+    if (callId === 'unmessaged') throw { code: 'UNEXPECTED' };
+    throw new Error('question service unavailable');
+  } } } });
+  const { h, api } = env;
+  const agent = h.agentsById.get(await api.userSend(api.store.find('atlas'), 'Choose the database'));
+  const timedAsk = async (callId) => {
+    const wait = new AbortController();
+    const pending = askUser(h, agent, DB_QUESTION, { native: noWindow, signal: wait.signal, wait: { callId, timed: true } });
+    await settle();
+    wait.abort(questionError('ASK_TIMED_OUT'));
+    await assert.rejects(pending.out, /ASK_TIMED_OUT/);
+    return api.state().asks.at(-1);
+  };
+
+  const queued = await timedAsk('queued');
+  const queuedResult = await answerRoute(api, queued.id, [{ id: 'db', selected: ['Postgres'] }]);
+  assert.deepEqual(queuedResult, { ok: false, reason: 'REPLY_QUEUED' });
+  assert.deepEqual(api.state().asks, []);
+
+  const stale = await timedAsk('stale');
+  assert.deepEqual(await answerRoute(api, stale.id, [{ id: 'db', selected: ['Postgres'] }]), {
+    ok: false,
+    reason: 'the question is no longer waiting for an answer',
+  });
+  assert.deepEqual(api.state().asks, []);
+
+  const failed = await timedAsk('failed');
+  const failedResult = await answerRoute(api, failed.id, [{ id: 'db', selected: ['SQLite'] }]);
+  assert.deepEqual(failedResult, { ok: false, reason: 'question service unavailable' });
+  assert.equal(api.state().asks[0].id, failed.id, 'a retryable service failure leaves the question open');
+
+  const unmessaged = await timedAsk('unmessaged');
+  assert.deepEqual(await answerRoute(api, unmessaged.id, [{ id: 'db', selected: ['Postgres'] }]), { ok: false, reason: '[object Object]' });
+  assert.ok(api.state().asks.some((ask) => ask.id === unmessaged.id), 'an error without a message also leaves the question open');
   env.dispose();
 });
 
@@ -2057,14 +2861,36 @@ test('needs: dropping one stops its open tasks; merging moves tasks and words; t
   env.dispose();
 });
 
+test('bot_recall reads the needs list and detail, and bot_need explains dropping open work', async () => {
+  const env = boot();
+  const { h, api, call } = env;
+  api.store.save({ name: 'Forge' });
+  const atlas = api.store.find('atlas');
+  const sid = await api.userSend(atlas, 'Review the new sign-in API.');
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the sign-in API error responses.', need: 'Sign-in API review' } }] });
+
+  const index = await call('bot_recall', { ref: 'needs' }, sid);
+  assert.ok(index.items.some((item) => item.id === opened.need.id));
+  const detail = await call('bot_recall', { ref: `need/${opened.need.id}` }, sid);
+  assert.equal(detail.id, opened.need.id);
+  assert.deepEqual(detail.asks.map((item) => item.text), ['Review the new sign-in API.']);
+
+  const dropped = await call('bot_need', { need: opened.need.id, action: 'drop' }, sid);
+  assert.match(dropped.text, /stopped its 1 open task/);
+  assert.equal(api.tickets.get(opened.ticket.id).ended.outcome, 'stopped');
+  env.dispose();
+});
+
 // --- the board: cards and projects (Bots 0.12) ------------------------------------------------------
 
 /** A workspace registry that gives each folder a workspace of its own, and a session controller that records where Sessions are made. */
 function boardBoot(config) {
   const made = [];
   const archived = [];
+  const projectHome = mkdtempSync(join(tmpdir(), 'bots-board-home-'));
   const env = boot({
     config,
+    projectHome,
     services: {
       workspaceRegistry: {
         async create(path) {
@@ -2087,7 +2913,7 @@ function boardBoot(config) {
   env.api.store.save({ name: 'Forge', bio: 'Engineer' });
   env.api.store.save({ name: 'Scout', bio: 'Researcher' });
   const folder = mkdtempSync(join(tmpdir(), 'bots-project-'));
-  return { ...env, made, folder, atlas: env.api.store.find('atlas') };
+  return { ...env, made, folder, atlas: env.api.store.find('atlas'), projectHome, dispose: () => { env.dispose(); rmSync(projectHome, { recursive: true, force: true }); } };
 }
 const promptOf = (agent) => [...agent.sections.values()].map((s) => s.text?.()).join('\n');
 
@@ -2116,7 +2942,7 @@ test('workdirs: cwd follows the selected folder when workspace registration fail
   const memberDir = join(root, 'member');
   mkdirSync(memberDir);
   const shared = join(root, 'shared');
-  const { api, h, made, folder, dispose } = boardBoot({ workdir: shared, workdirs: { forge: memberDir } });
+  const { api, h, made, folder, projectHome, dispose } = boardBoot({ workdir: shared, workdirs: { forge: memberDir } });
   t.after(dispose);
   h.services.workspaceRegistry.create = async () => { throw new Error('registry unavailable'); };
   async function checkTask(assignee, expectedDir, projectId) {
@@ -2130,7 +2956,9 @@ test('workdirs: cwd follows the selected folder when workspace registration fail
   const project = (await api.request('POST', '/projects/save', { project: { name: 'Release', dir: folder } })).project;
   await checkTask('@forge', folder, project.id);
   const folderless = (await api.request('POST', '/projects/save', { project: { name: 'Planning' } })).project;
-  await checkTask('@forge', shared, folderless.id);
+  assert.ok(folderless.dir.startsWith(projectHome));
+  assert.ok(statSync(folderless.dir).isDirectory());
+  await checkTask('@forge', folderless.dir, folderless.id);
   rmSync(memberDir, { recursive: true });
   await checkTask('@forge', shared);
   writeFileSync(memberDir, 'a file');
@@ -2146,7 +2974,9 @@ test('board: projects are kept through their routes; a card filed for the dispat
   await api.request('POST', '/memory/put', { scope: project.id, note: { text: 'Pricing is in USD only.', until: '2999-01-01' } });
   await api.request('POST', '/memory/put', { scope: project.id, note: { text: 'The old launch date.', until: '2001-01-01' } });
   await assert.rejects(api.request('POST', '/projects/save', { project: { name: 'Again', key: 'opc' } }), /the key OPC is taken/);
-  await assert.rejects(api.request('POST', '/projects/save', { project: { name: 'Nowhere', dir: join(folder, 'missing') } }), /there is no folder/);
+  const file = join(folder, 'not-a-folder');
+  writeFileSync(file, 'not a directory');
+  await assert.rejects(api.request('POST', '/projects/save', { project: { name: 'Nowhere', dir: file } }), /is a file, not a folder/);
   // Filed and handed to the dispatcher at once: the dispatcher reads it as the person's message, marked as the card.
   const card = await api.request('POST', '/needs/create', { title: 'Landing page for 2.4', description: 'Hero, pricing and FAQ.', projectId: project.id });
   assert.deepEqual([card.ref, card.status, card.description, card.asked], ['OPC-1', 'working', 'Hero, pricing and FAQ.', 'Landing page for 2.4\n\nHero, pricing and FAQ.']);
@@ -2232,7 +3062,65 @@ test('board: a card handed to one bot is a task opened for the dispatcher, shown
   // Filed and handed to nobody that exists: the card is kept in To do, and the answer says why it did not start.
   const kept = await api.request('POST', '/needs/create', { title: 'Kept', assignee: '@nobody' });
   assert.deepEqual([kept.ok, kept.status, kept.startError], [true, 'todo', 'no bot "@nobody". Known bots: @atlas, @forge, @scout']);
+  const invalidWait = await api.request('POST', '/needs/create', { title: 'Wait for missing work', after: ['no-card-yet'] });
+  assert.deepEqual([invalidWait.ok, invalidWait.status, invalidWait.startError], [true, 'todo', 'no card no-card-yet to wait for']);
   env.dispose();
+});
+
+test('a board task still opens when assigning its project to the task fails', async () => {
+  const env = boardBoot();
+  const { h, api } = env;
+  const warnings = [];
+  const warn = h.ctx.logger.warn;
+  const patchTicket = api.tickets.patch;
+  try {
+    const { project } = await api.request('POST', '/projects/save', { project: { name: 'One-person company', key: 'OPC' } });
+    const card = await api.request('POST', '/needs/create', { title: 'Review the sign-in flow', projectId: project.id, start: false });
+    const sid = await api.userSend(env.atlas, 'Open the project board.');
+    await h.step(sid, { answer: 'Ready.' });
+    await api.request('POST', `/needs/${card.id}/start`, {});
+    api.tickets.patch = (id, changes) => {
+      if (changes?.projectId) throw new Error('ticket store unavailable');
+      return patchTicket(id, changes);
+    };
+    h.ctx.logger.warn = (message) => warnings.push(message);
+
+    const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Review the sign-in flow.', need: card.id } }] });
+    const task = api.tickets.get(opened.ticket.id);
+    assert.equal(opened.need.id, card.id);
+    assert.ok(task, 'the work is still opened even when the project assignment cannot be saved');
+    assert.equal(task.projectId, undefined);
+    assert.ok(warnings.some((message) => new RegExp(`task ${task.id}: ticket store unavailable`).test(message)));
+  } finally {
+    api.tickets.patch = patchTicket;
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
+test('a card follow-up still reaches its task when the dispatcher cannot take the notice', async () => {
+  const env = boardBoot();
+  const { h, api } = env;
+  const warnings = [];
+  const dispatcher = await api.userSend(env.atlas, 'Open the panel conversation.');
+  const { project } = await api.request('POST', '/projects/save', { project: { name: 'One-person company', key: 'OPC' } });
+  const card = await api.request('POST', '/needs/create', { title: 'Review the sign-in flow', projectId: project.id, assignee: '@forge' });
+  const task = api.tickets.get(card.tickets[0].id);
+  const router = h.agentsById.get(dispatcher);
+  const inject = router.inject;
+  const warn = h.ctx.logger.warn;
+  router.inject = () => { throw new Error('dispatcher inbox unavailable'); };
+  h.ctx.logger.warn = (line) => warnings.push(line);
+  try {
+    const result = await api.panelSend(env.atlas, 'OPC-1 Include a locked account case.');
+    assert.equal(result.sessionId, task.sessionId, JSON.stringify(result));
+    assert.equal(textOfMsg(h.agentsById.get(task.sessionId).deliveries.at(-1).message), 'OPC-1 Include a locked account case.');
+    assert.ok(warnings.some((line) => /follow-up notice for @atlas: dispatcher inbox unavailable/.test(line)));
+  } finally {
+    router.inject = inject;
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
 });
 
 test('board: To do waits for the person; start, done, save and moving between projects; the dispatcher files and finishes cards', async () => {
@@ -2394,6 +3282,33 @@ test('board: a task whose project folder is gone fails to start and says why', a
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
+test('waiting cards stay in To do when their assigned bot was removed before a prerequisite finished', async () => {
+  const env = boardBoot();
+  const { api, call } = env;
+  const warnings = [];
+  const warn = env.h.ctx.logger.warn;
+  env.h.ctx.logger.warn = (line) => warnings.push(line);
+  try {
+    const { project } = await api.request('POST', '/projects/save', { project: { name: 'One-person company', key: 'OPC' } });
+    const research = await api.request('POST', '/needs/create', { title: 'Competitor research', projectId: project.id, assignee: '@scout' });
+    const write = await api.request('POST', '/needs/create', { title: 'Pricing page copy', projectId: project.id, assignee: '@forge', after: [research.id] });
+    const forge = api.store.find('forge');
+    assert.equal(api.store.remove(forge.id).id, forge.id);
+
+    const task = api.tickets.get(research.tickets[0].id);
+    await call('bot_send_message', { status: 'done', text: 'Three tiers everywhere.' }, task.sessionId);
+    await tick();
+    await settle();
+
+    const waiting = await api.request('GET', `/needs/${write.id}`);
+    assert.equal(waiting.status, 'todo', 'a card with no available assignee is not marked as started');
+    assert.ok(warnings.some((line) => /card OPC-2 did not start after the cards it waited for: no bot/.test(line)));
+  } finally {
+    env.h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
 test('cards named: a message that starts with a card goes to its one task; one that names cards elsewhere tells the dispatcher about them', async () => {
   const env = boardBoot();
   const { h, api, call } = env;
@@ -2431,6 +3346,25 @@ test('cards named: a message that starts with a card goes to its one task; one t
   const [r] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@scout', text: 'Write the FAQ page.', need: 'OPC-2' } }] });
   assert.equal(r.need.id, later.id);
   assert.equal((await api.request('GET', `/needs/${later.id}`)).status, 'working');
+  env.dispose();
+});
+
+test('a card follow-up the worker cannot accept is hidden and falls back to the dispatcher', async () => {
+  const env = boardBoot();
+  const { api, h } = env;
+  const warnings = [];
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  await api.request('POST', '/projects/save', { project: { name: 'One-person company', key: 'OPC' } });
+  const card = await api.request('POST', '/needs/create', { title: 'Q3 pricing table', projectId: 'OPC', assignee: '@forge' });
+  const task = api.tickets.get(card.tickets[0].id);
+  h.agentsById.get(task.sessionId).steer = () => { throw new Error('task session is unavailable'); };
+
+  const routerSession = await api.userSend(env.atlas, 'OPC-1 add the UK prices');
+
+  assert.ok(warnings.some((message) => /message about card OPC-1 did not reach task/.test(message)));
+  assert.match(textOfMsg(h.agentsById.get(routerSession).deliveries.at(-1).message), /OPC-1 add the UK prices/);
+  const visibleUserMessages = api.store.messages({ bot: env.atlas.id }).filter((message) => message.from === 'user' && message.text === 'OPC-1 add the UK prices');
+  assert.equal(visibleUserMessages.length, 1, 'the failed card delivery is not left as a duplicate visible message');
   env.dispose();
 });
 
@@ -2557,6 +3491,11 @@ test('waiting cards: a card in To do waits for others and starts by itself with 
   assert.match(set.text, /OPC-6 starts by itself once OPC-5 is done, with @scout\./);
   const cleared = await call('bot_need', { need: 'OPC-6', action: 'after', after: '' }, sid);
   assert.match(cleared.text, /OPC-6 waits for no card now\./);
+  const unfiled = await api.request('POST', '/needs/create', { title: 'Unfiled QA note', start: false });
+  const waitForSeveral = await call('bot_need', { need: unfiled.id, action: 'after', after: 'OPC-1, OPC-4' }, sid);
+  assert.match(waitForSeveral.text, new RegExp(`Need ${unfiled.id} starts by itself once OPC-1, OPC-4 are done, with you\\.`));
+  const clearUnfiledWait = await call('bot_need', { need: unfiled.id, action: 'after', after: '' }, sid);
+  assert.match(clearUnfiledWait.text, new RegExp(`Need ${unfiled.id} waits for no card now\\.`));
   env.dispose();
 });
 
