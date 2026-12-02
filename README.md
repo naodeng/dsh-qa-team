@@ -1,6 +1,6 @@
 # DSH-QA Team
 
-简体中文 | [English](README.en.md) · [更新日志](CHANGELOG.zh-CN.md)
+简体中文（默认） | [English](README.en.md) · [更新日志](CHANGELOG.zh-CN.md)
 
 这是 Bots 插件的 QA 专用 Fork，保留原有 Bot 和团队管理能力，并增加一支双语 QA 团队。每个 bot 有自己的**头像、人设、模型、技能、能力、应用、定时任务和记忆**，
 也有自己的会话；bot 之间**私信协作**，其中一个是**调度员**，负责拆解需求、分派、跟进、汇报。

@@ -1,6 +1,6 @@
 # DSH-QA Team
 
-English | [简体中文](README.md) · [Changelog](CHANGELOG.md)
+[简体中文（默认）](README.md) | English · [Changelog](CHANGELOG.md)
 
 A QA-focused fork of the Bots plugin for DeepSeek Harness. It keeps the original bot and team management features and adds a bilingual QA team. Each bot has its own **avatar,
 persona, model, skills, abilities, apps, scheduled tasks and memory**, and its own conversation. Bots **message each

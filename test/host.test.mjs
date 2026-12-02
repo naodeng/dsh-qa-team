@@ -1202,6 +1202,10 @@ test('QA Workflow Run routes require existing Skills and Bots, dispatch Tickets,
     assert.equal(reviewed.run.executionStatus, 'UNKNOWN', 'design review does not claim actual tests passed');
     const manifestPath = join(projectDir, '.ai-qa', 'runs', waiting.runId, 'manifest.json');
     assert.equal(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).run.status, 'COMPLETED');
+    const otherProject = (await api.request('POST', '/projects/save', {
+      project: { name: 'Another QA Project', key: 'OTHER', dir: projectDir },
+    })).project;
+    assert.deepEqual((await api.request('GET', `/qa/runs?project=${otherProject.id}`)).runs, [], 'a shared folder does not expose another project\'s runs');
   } finally {
     process.env.DSH_HOME = oldHome;
     for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();

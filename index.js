@@ -6274,7 +6274,7 @@ export function apply(ctx, config, deps = {}) {
         const project = projects.get(url.searchParams.get('project') ?? '');
         if (!project) throw new Error('choose a project to read QA runs');
         const context = qaRunContext(project);
-        const runs = context.runtime.list().map((run) => ({
+        const runs = context.runtime.list().filter((run) => run.project.id === project.id).map((run) => ({
           ...run,
           artifacts: context.artifacts.list(run.runId),
         }));

@@ -43,7 +43,7 @@ Latest local run:
 
 | Check | Result | Scope / notes |
 | --- | --- | --- |
-| `npm run test:coverage` | `PASS` · 1,150/1,150 unit tests · 99.50% statements, 99.50% lines, 91.31% branches, 99.39% functions | Whole-repository aggregate; the 85% gates passed and all 45 runtime source files are present. Individual files may be below 85%. |
+| `npm run test:coverage` | `PASS` · 1,152/1,152 unit tests · 99.49% statements, 99.49% lines, 91.31% branches, 99.39% functions | Whole-repository aggregate; the 85% gates passed and all 45 runtime source files are present. Individual files may be below 85%. |
 | `npm run test:e2e` | `PASS` · 15/15 | Playwright browser suite; the pre-run checker confirmed mappings for 8/8 core journeys and all 5 non-core success/negative pairs. |
 | `git diff --check` | `PASS` | No whitespace errors. |
 | `node --check` | `PASS` | Run separately for `index.js`, `client.js` and `e2e/qa-team.spec.mjs`. |

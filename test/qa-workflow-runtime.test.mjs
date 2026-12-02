@@ -184,16 +184,72 @@ test('artifact descriptors with hashes outside the run snapshot block without wr
   assert.deepEqual(artifacts.list('run-1'), []);
 });
 
+test('a later stage can cite an indexed artifact from an earlier stage', async () => {
+  const { runtime, tickets, runs, artifacts, root } = harness();
+  const stages = [
+    { id: 'analysis', order: 1, roleIds: ['analyst'], required: true, manualReviewRequired: false },
+    { id: 'cases', order: 2, roleIds: ['analyst'], required: true, manualReviewRequired: false },
+  ];
+  await runtime.start(input({ workflow: workflow(stages) }));
+
+  const analysisPath = '.ai-qa/runs/run-1/analysis.md';
+  mkdirSync(join(root, '.ai-qa', 'runs', 'run-1'), { recursive: true });
+  writeFileSync(join(root, analysisPath), '# Requirement analysis');
+  const analysisTicket = tickets.list()[0];
+  await finish(runtime, tickets, analysisTicket.id, reportText(analysisTicket.qaRun, { artifacts: [{
+    path: 'analysis.md', requestedFormat: 'markdown', sourcePaths: [],
+    qualityStatus: 'UNKNOWN', formatValidation: { status: 'PASS', validator: 'qa-skill', checkedAt: 'now' },
+  }] }));
+
+  const casesTicket = tickets.list().find((ticket) => ticket.qaRun.stageId === 'cases');
+  const analysisArtifact = artifacts.list('run-1')[0];
+  writeFileSync(join(root, '.ai-qa', 'runs', 'run-1', 'cases.md'), '# Test cases');
+  await finish(runtime, tickets, casesTicket.id, reportText(casesTicket.qaRun, { artifacts: [{
+    path: 'cases.md', requestedFormat: 'markdown',
+    sourcePaths: [{ path: analysisPath, sha256: analysisArtifact.sha256 }],
+    qualityStatus: 'UNKNOWN', formatValidation: { status: 'PASS', validator: 'qa-skill', checkedAt: 'now' },
+  }] }));
+
+  assert.equal(runs.get('run-1').status, 'COMPLETED');
+  assert.deepEqual(artifacts.list('run-1')[1].sourcePaths, [{ path: analysisPath, sha256: analysisArtifact.sha256 }]);
+});
+
+test('review decisions reject artifacts changed after the review snapshot', async () => {
+  for (const decision of ['PASS', 'RETURN']) {
+    const { runtime, tickets, runs, root } = harness();
+    await runtime.start(input({ workflow: workflow([{ id: 'analysis', order: 1, roleIds: ['analyst'], required: true, manualReviewRequired: true }]) }));
+    const artifactPath = join(root, '.ai-qa', 'runs', 'run-1', 'analysis.md');
+    mkdirSync(join(root, '.ai-qa', 'runs', 'run-1'), { recursive: true });
+    writeFileSync(artifactPath, '# Reviewed analysis');
+    const ticket = tickets.list()[0];
+    await finish(runtime, tickets, ticket.id, reportText(ticket.qaRun, { artifacts: [{
+      path: 'analysis.md', requestedFormat: 'markdown', sourcePaths: [],
+      qualityStatus: 'UNKNOWN', formatValidation: { status: 'PASS', validator: 'qa-skill', checkedAt: 'now' },
+    }] }));
+    assert.equal(runs.get('run-1').status, 'WAITING_REVIEW');
+    writeFileSync(artifactPath, '# Changed after review started');
+
+    await assert.rejects(runtime.decideReview({ runId: 'run-1', stageId: 'analysis', decision, targets: ['analyst'] }), /snapshot changed|artifact.*changed/i);
+    assert.equal(runs.get('run-1').status, 'WAITING_REVIEW');
+    assert.equal(runs.get('run-1').stageRuns[0].reviews.length, 0);
+  }
+});
+
 test('review return creates a new attempt, keeps old report evidence, and applies its target', async () => {
   const { runtime, tickets, runs, dispatches } = harness();
   const value = input({ workflow: workflow([{ id: 'analysis', order: 1, roleIds: ['analyst', 'reviewer'], required: true, manualReviewRequired: true }]) });
   await runtime.start(value);
   const first = tickets.list();
-  for (const ticket of first) await finish(runtime, tickets, ticket.id, reportText(ticket.qaRun));
-  const returned = await runtime.decideReview({ runId: 'run-1', stageId: 'analysis', decision: 'RETURN', actor: 'inao', comment: 'Check requirement gaps', targets: ['analyst'] });
+  for (const ticket of first) {
+    const facts = ticket.qaRun.roleId === 'analyst' ? ['REJECTED-REPORT-MARKER-91'] : [];
+    await finish(runtime, tickets, ticket.id, reportText(ticket.qaRun, { facts }));
+  }
+  const returned = await runtime.decideReview({ runId: 'run-1', stageId: 'analysis', decision: 'RETURN', actor: 'inao', comment: 'REWORK-COMMENT-92: verify the requirement gaps', targets: ['analyst'] });
   assert.equal(returned.stageRuns[0].attempt, 2);
   assert.deepEqual(returned.stageRuns[0].attempts[0].reports.map((report) => report.roleId).sort(), ['analyst', 'reviewer']);
   assert.equal(dispatches.at(-1).roleId, 'analyst');
+  assert.match(dispatches.at(-1).text, /REWORK-COMMENT-92/);
+  assert.match(dispatches.at(-1).text, /REJECTED-REPORT-MARKER-91/);
   assert.equal(dispatches.length, 3);
 });
 
