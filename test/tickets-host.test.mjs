@@ -179,11 +179,13 @@ let t1;
 let t2;
 
 test('setup: router mode is the default; a fresh install gets no upgrade notice', async () => {
+  assert.equal(api.store.list().length, 0, 'a fresh install starts with no bots');
   const s = api.settings.get();
   assert.equal(s.dispatcher, 'router');
   assert.deepEqual(s.tickets, { maxWorking: 4, stallMinutes: 20, archiveHours: 24 });
   assert.equal(api.state().routerNoticePending, false);
   assert.equal(api.state().dispatcher, 'router');
+  api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' }, { createdBy: 'user' });
   api.store.save({ name: 'Forge', persona: 'You build things.', bio: 'Engineer', skills: [{ name: 'Ship it', description: 'How we ship.', content: '# ship' }], tools: { deny: ['generate_image'] }, model: { provider: 'magpie', model: 'coder' } });
   api.store.save({ name: 'Scout', persona: 'You research.', bio: 'Researcher' });
   atlasSid = await api.userSend(atlas(), 'Fix the login bug, and find out why Safari differs.');
@@ -272,6 +274,12 @@ test('slots: with two at most, a third ticket queues and starts when one ends', 
   assert.equal(t3.sessionId, null);
   assert.equal(agentOf(`ticket-${t3.id}`), undefined, 'no Session yet');
   assert.equal(api.slots.count(), 2);
+  await assert.rejects(api.request('POST', `/__dsh_bots/tickets/${t3.id}/message`, { text: null }), /text must not be empty/);
+  assert.equal(api.tickets.get(t3.id).text, t3.text, 'an empty message leaves the queued assignment unchanged');
+  const added = await api.request('POST', `/__dsh_bots/tickets/${t3.id}/message`, { text: 'Also verify Safari private browsing.' });
+  assert.equal(added.stage, 'queued');
+  assert.match(added.text, /--- Added by the user ---\nAlso verify Safari private browsing\./);
+  assert.equal(agentOf(`ticket-${t3.id}`), undefined, 'adding to a queued task does not create its Session early');
 });
 
 test('progress is only recorded: it does not wake the router', async () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -46,6 +47,8 @@ test('titles are one line of at most 120 characters, cut with an ellipsis', () =
   assert.equal(clampTitle('😀'.repeat(121)).length, 119 * 2 + 1, 'cuts between code points, not inside a pair');
   assert.equal(titleFrom('\n\n  Fix the build  \nthen ship it'), 'Fix the build');
   assert.equal(titleFrom(''), '');
+  assert.equal(titleFrom(null), '');
+  assert.equal(titleFrom('\n \t\n'), '');
 });
 
 // --- stages, row by row --------------------------------------------------------------------------
@@ -125,6 +128,46 @@ test('create: an id, no Session yet, a title from the text, and its origin Threa
   assert.throws(() => tickets.create({ text: 'x' }), /bot/);
   assert.throws(() => tickets.create({ text: '   ', botId: 'bot-b' }), /title or text/);
   assert.equal([...tickets.create({ title: 'y'.repeat(200), text: 'z', botId: 'bot-b' }).title].length, 120);
+});
+
+test('create handles images, optional metadata, requester defaults and malformed Thread inputs', () => {
+  const { tickets } = fresh();
+  const imageOnly = tickets.create({ text: '', botId: 'bot-b', images: ['attach-01', 'attach-01', 'bad'] });
+  assert.equal(imageOnly.title, 'Images');
+  assert.deepEqual(imageOnly.images, ['attach-01']);
+  assert.equal(imageOnly.requester.kind, 'user');
+
+  const delegated = tickets.create({
+    title: '   ', text: 'Use the first line\nnot the second', botId: 'bot-c',
+    requester: { kind: 'other', sessionId: 'session-1', botId: 'bot-a', ticketId: 'parent-1' },
+    parentId: '', origin: { threadKey: '', said: '  the request  ', context: '  project context  ', replyTo: 42, ids: { chat: 'chat-1', message: '', root: 'root-1' } },
+    relay: true, projectId: 'project-1', board: true,
+    threads: ['slack:app:chat', { key: 'panel:home:root:topic', label: 'Support' }, { key: '' }, null],
+  });
+  assert.equal(delegated.title, 'Use the first line');
+  assert.deepEqual(delegated.requester, { kind: 'session', sessionId: 'session-1', botId: 'bot-a', ticketId: 'parent-1' });
+  assert.equal(delegated.parentId, 'parent-1');
+  assert.deepEqual(delegated.origin, { said: 'the request', context: 'project context', replyTo: '42', ids: { chat: 'chat-1', root: 'root-1' } });
+  assert.equal(delegated.relay, true);
+  assert.equal(delegated.projectId, 'project-1');
+  assert.equal(delegated.board, true);
+  assert.deepEqual(delegated.threads, ['slack:app:chat', 'panel:home:root:topic']);
+
+  const noParent = tickets.create({ text: 'No parent', botId: 'bot-c', requester: { kind: 'user', sessionId: 'ignored' }, parentId: 'explicit-parent', projectId: 2, threads: 'not-a-list' });
+  assert.equal(noParent.requester.kind, 'user');
+  assert.equal(noParent.parentId, 'explicit-parent');
+  assert.equal(noParent.projectId, undefined);
+  assert.deepEqual(noParent.threads, []);
+});
+
+test('create skips a colliding generated id', () => {
+  const dir = tmp();
+  writeFileSync(join(dir, 'tickets.json'), JSON.stringify({ version: 1, tickets: [{ ...base, id: 'taaaaaaaa' }], threads: [] }));
+  let call = 0;
+  const tickets = createTickets(dir, { idFactory: () => ['taaaaaaaa', 'tbbbbbbbb'][call++] });
+  const ticket = tickets.create({ text: 'Must have a new id', botId: 'bot-b' });
+  assert.equal(ticket.id, 'tbbbbbbbb');
+  assert.equal(call, 2);
 });
 
 test('a ticket goes queued → working → question → working → done, and its Session finds it', () => {
@@ -391,6 +434,24 @@ test('patch sets fields as given, removes undefined ones, keeps the id and clamp
   assert.equal(tickets.patch('tnope0000', { title: 'x' }), undefined);
 });
 
+test('store methods handle missing records and invalid lookup keys', () => {
+  const { tickets } = fresh();
+  const ticket = tickets.create({ text: 'Exercise optional arguments', botId: 'bot-a' });
+  assert.equal(tickets.patch(ticket.id), ticket);
+  assert.equal(tickets.start('tnope0000'), undefined);
+  assert.equal(tickets.start(ticket.id, { sessionId: 'custom-session' }).sessionId, 'custom-session');
+  assert.equal(tickets.start(ticket.id, { sessionId: '' }).sessionId, 'custom-session');
+  assert.equal(tickets.archive('tnope0000'), undefined);
+  assert.equal(tickets.subscribe('tnope0000', 'slack:app:chat'), undefined);
+  assert.equal(tickets.subscribe(ticket.id, ''), ticket);
+  assert.equal(tickets.unsubscribe('tnope0000', 'slack:app:chat'), undefined);
+  assert.equal(tickets.thread(7), undefined);
+  assert.deepEqual(tickets.subscribers(7), []);
+  assert.deepEqual(tickets.subscribers('missing'), []);
+  assert.equal(tickets.upsertThread(), undefined);
+  assert.deepEqual(tickets.prune({ keepEnded: 'invalid' }), { tickets: 0, threads: 0 });
+});
+
 test('archive ends an open ticket as stopped by the system and keeps an earlier end', () => {
   const { tickets } = fresh();
   const open = tickets.create({ text: 'Abandoned', botId: 'bot-b' });
@@ -431,7 +492,7 @@ test('the file round-trips, keeps unknown fields, and heals Thread lists from th
     JSON.stringify({
       version: 1,
       tickets: [
-        { id: 'taaaa0001', botId: 'bot-b', title: 'One', text: 'One', threads: ['slack:T1:C1', 'panel:home-2'], reports: [{ at: 5, status: 'progress', text: 'ok' }, { at: 6, status: 'bogus' }], createdAt: 1, updatedAt: 6 },
+        { id: 'taaaa0001', botId: 'bot-b', title: 'One', text: 'One', threads: ['slack:T1:C1', 'panel:home-2'], reports: [{ at: 5, status: 'progress', text: 'ok' }, { at: 6, status: 'bogus' }], ended: { at: 0, by: 'invalid', outcome: 'unexpected' }, createdAt: 1, updatedAt: 6 },
         { id: 'taaaa0001', botId: 'bot-z', title: 'Duplicate' },
         { id: 'taaaa0002', title: 'No bot' },
         { id: 'taaaa0003', botId: 'bot-c', title: 'Old', archivedAt: 50, createdAt: 2, retries: -4, startedAt: 'soon' },
@@ -442,6 +503,7 @@ test('the file round-trips, keeps unknown fields, and heals Thread lists from th
   const healed = createTickets(dir, { now });
   assert.deepEqual(healed.list().map((t) => t.id), ['taaaa0003', 'taaaa0001']);
   assert.equal(healed.get('taaaa0001').botId, 'bot-b');
+  assert.deepEqual(healed.get('taaaa0001').ended, { at: 6, by: 'system', outcome: 'stopped' });
   assert.deepEqual(healed.get('taaaa0001').reports, [{ at: 5, status: 'progress', text: 'ok' }]);
   assert.deepEqual(healed.thread('slack:T1:C1').tickets, ['taaaa0001']);
   assert.equal(healed.thread('slack:T1:C1').label, '#dev');
@@ -454,6 +516,53 @@ test('the file round-trips, keeps unknown fields, and heals Thread lists from th
   assert.deepEqual(old.requester, { kind: 'user' });
   assert.deepEqual(old.threads, []);
   assert.equal(stageOf(old), 'stopped');
+});
+
+test('normalizes persisted ticket metadata and Thread records', () => {
+  const dir = tmp();
+  writeFileSync(join(dir, 'tickets.json'), JSON.stringify({
+    version: 1,
+    tickets: [
+      {
+        id: 'tmeta0001', botId: 'bot-a', title: '', text: 'Recovered title\nignored',
+        threads: ['panel', 'panel:home:root:topic', 'slack:app:chat:', 'slack:app:chat:', '', 7],
+        requester: { sessionId: 'session-x', botId: 'bot-owner' },
+        origin: { threadKey: 'panel:home:root:topic', said: '  request text  ', context: '  project notes  ', replyTo: 42, ids: { chat: 'chat-1', message: '', root: 'root-1' } },
+        retries: 3, images: ['image-01', 'image-01', 'short', 7],
+        ended: { at: 7, by: 'user', outcome: 'failed' }, createdAt: 3, updatedAt: 6, parentId: '', error: 7,
+      },
+      {
+        id: 'tmeta0002', botId: 'bot-a', title: 'Kept title', text: '', threads: [],
+        requester: { kind: 'user', sessionId: 'ignored' }, origin: { said: '  ', context: 7, ids: {} },
+        retries: 0, images: [], ended: 'invalid', createdAt: 2, updatedAt: 4,
+      },
+    ],
+    threads: [
+      { key: 'panel', tickets: 'not-an-array' },
+      { key: 'panel:home:root:topic', tickets: ['tghost', 'tmeta0002', 7] },
+      { key: 'slack:app:chat:', tickets: [] },
+      { key: 'slack:empty:thread', tickets: ['tghost'] },
+    ],
+  }));
+  const tickets = createTickets(dir);
+  const recovered = tickets.get('tmeta0001');
+  assert.equal(recovered.title, 'Recovered title');
+  assert.equal(recovered.retries, 3);
+  assert.deepEqual(recovered.images, ['image-01']);
+  assert.deepEqual(recovered.requester, { kind: 'session', sessionId: 'session-x', botId: 'bot-owner' });
+  assert.deepEqual(recovered.origin, { threadKey: 'panel:home:root:topic', said: 'request text', context: 'project notes', replyTo: '42', ids: { chat: 'chat-1', root: 'root-1' } });
+  assert.equal(recovered.parentId, undefined);
+  assert.equal(recovered.error, undefined);
+  assert.deepEqual(recovered.ended, { at: 7, by: 'user', outcome: 'failed' });
+  assert.deepEqual(recovered.threads, ['panel', 'panel:home:root:topic', 'slack:app:chat:']);
+  assert.equal(tickets.thread('panel').chatId, '');
+  assert.equal(tickets.thread('panel').rootId, undefined);
+  assert.deepEqual(tickets.thread('panel').tickets, ['tmeta0001']);
+  assert.deepEqual(tickets.thread('panel:home:root:topic').tickets, ['tmeta0001']);
+  assert.equal(tickets.thread('slack:app:chat:').rootId, undefined);
+  assert.deepEqual(tickets.get('tmeta0002').requester, { kind: 'user', sessionId: 'ignored' });
+  assert.equal(tickets.get('tmeta0002').ended, undefined);
+  assert.equal(tickets.get('tmeta0002').images, undefined);
 });
 
 test('a missing or corrupt file starts empty; a corrupt one is set aside, not lost', () => {
@@ -483,9 +592,10 @@ test('a missing or corrupt file starts empty; a corrupt one is set aside, not lo
 
 test('a second corrupt file keeps the first one set aside; a file that cannot be read is never written over', () => {
   const dir = tmp();
+  const fixedTime = () => 1234;
   for (const junk of ['{"first', '{"second']) {
     writeFileSync(join(dir, 'tickets.json'), junk);
-    assert.deepEqual(createTickets(dir).list(), []);
+    assert.deepEqual(createTickets(dir, { now: fixedTime }).list(), []);
   }
   const aside = readdirSync(dir).filter((f) => f.startsWith('tickets.json.corrupt-')).map((f) => readFileSync(join(dir, f), 'utf8')).sort();
   assert.deepEqual(aside, ['{"first', '{"second']);
@@ -508,6 +618,44 @@ test('a second corrupt file keeps the first one set aside; a file that cannot be
     }
     assert.equal(onDisk(locked).tickets[0].id, base.id, 'the unreadable file is untouched');
   }
+});
+
+test('read errors without a code include their message or a stringified value', () => {
+  const original = fs.readFileSync;
+  try {
+    fs.readFileSync = () => { throw Object.assign(new Error('custom read failure'), { code: null }); };
+    syncBuiltinESMExports();
+    assert.throws(() => createTickets(tmp()).list(), /cannot read .* \(custom read failure\)/);
+
+    fs.readFileSync = () => { throw { code: null }; };
+    syncBuiltinESMExports();
+    assert.throws(() => createTickets(tmp()).list(), /cannot read .* \(\[object Object\]\)/);
+  } finally {
+    fs.readFileSync = original;
+    syncBuiltinESMExports();
+  }
+});
+
+test('a corrupt ticket file remains when its recovery timestamp fails', () => {
+  const dir = tmp();
+  const file = join(dir, 'tickets.json');
+  writeFileSync(file, '{broken');
+  const tickets = createTickets(dir, { now: () => { throw new Error('clock failed'); } });
+  assert.deepEqual(tickets.open(), []);
+  assert.equal(readFileSync(file, 'utf8'), '{broken');
+});
+
+test('failed ticket writes stay available in memory and flush after the destination recovers', () => {
+  const dir = tmp();
+  const tickets = createTickets(dir);
+  assert.deepEqual(tickets.list(), []);
+  const file = join(dir, 'tickets.json');
+  mkdirSync(file);
+  const ticket = tickets.create({ text: 'Persist after recovery', botId: 'bot-a' });
+  assert.equal(tickets.get(ticket.id), ticket);
+  rmSync(file, { recursive: true });
+  tickets.flush();
+  assert.equal(onDisk(dir).tickets[0].id, ticket.id);
 });
 
 test('onChange hears each write with the ticket, survives a throwing listener, and unsubscribes', () => {
@@ -555,6 +703,21 @@ test('prune keeps the newest archived tickets and the Threads still in use', () 
   assert.deepEqual(tickets.prune({ keepEnded: 0 }), { tickets: 2, threads: 2 });
   assert.deepEqual(tickets.list().map((t) => t.id), [open.id, endedOnly.id]);
   assert.deepEqual(tickets.prune(), { tickets: 0, threads: 0 }, 'the default cap is 500');
+});
+
+test('prune breaks equal archive times by creation time', () => {
+  const { tickets } = fresh();
+  const older = tickets.create({ text: 'Older', botId: 'bot-a' });
+  const newer = tickets.create({ text: 'Newer', botId: 'bot-a' });
+  tickets.addReport(older.id, { status: 'done' });
+  tickets.addReport(newer.id, { status: 'done' });
+  tickets.archive(older.id);
+  tickets.archive(newer.id);
+  tickets.patch(older.id, { archivedAt: 100, createdAt: 1 });
+  tickets.patch(newer.id, { archivedAt: 100, createdAt: 2 });
+  assert.deepEqual(tickets.prune({ keepEnded: 1 }), { tickets: 1, threads: 0 });
+  assert.equal(tickets.get(older.id), undefined);
+  assert.equal(tickets.get(newer.id), newer);
 });
 
 // --- slots ---------------------------------------------------------------------------------------

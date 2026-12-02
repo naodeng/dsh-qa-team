@@ -14,7 +14,7 @@ const json = (body, status = 200) => ({ ok: status < 300, status, json: async ()
  * A Bot API stand-in. `updates` is a queue of getUpdates answers (arrays, or
  * functions returning a response); an empty queue holds the poll until stop.
  */
-function fakeApi({ getMe = () => json({ ok: true, result: ME }), send } = {}) {
+function fakeApi({ getMe = () => json({ ok: true, result: ME }), send, deleteWebhook } = {}) {
   const calls = [];
   const updates = [];
   let waiting = null;
@@ -36,7 +36,8 @@ function fakeApi({ getMe = () => json({ ok: true, result: ME }), send } = {}) {
       calls.push(call);
       if (call.method === 'getMe') return getMe(call);
       if (call.method === 'sendMessage') return send ? send(call) : json({ ok: true, result: { message_id: calls.length } });
-      if (call.method === 'sendChatAction' || call.method === 'deleteWebhook') return json({ ok: true, result: true });
+      if (call.method === 'deleteWebhook') return deleteWebhook ? deleteWebhook(call) : json({ ok: true, result: true });
+      if (call.method === 'sendChatAction') return json({ ok: true, result: true });
       if (call.method === 'getUpdates') {
         if (call.body.timeout === 0) return json({ ok: true, result: [] });
         while (updates.length === 0) {
@@ -317,4 +318,270 @@ test('the apiBase defaults to BOTS_TELEGRAM_API', async () => {
     if (before === undefined) delete process.env.BOTS_TELEGRAM_API;
     else process.env.BOTS_TELEGRAM_API = before;
   }
+});
+
+test('connector defaults handle sparse messages, missing listeners, and broken callbacks', async () => {
+  const api = fakeApi({ getMe: () => json({ ok: true, result: { id: 7 } }) });
+  const beforeFetch = globalThis.fetch;
+  const beforeBase = process.env.BOTS_TELEGRAM_API;
+  globalThis.fetch = api.fetchImpl;
+  delete process.env.BOTS_TELEGRAM_API;
+  try {
+    const messages = [];
+    const c = createConnector({
+      token: TOKEN,
+      onMessage: (message) => { messages.push(message); throw new Error('handler failed'); },
+      onStatus: () => { throw new Error('status callback failed'); },
+      log: () => { throw new Error('logger failed'); },
+    });
+    assert.deepEqual(await c.start(), { id: '7', username: '', name: '' });
+    await flush();
+    assert.equal(api.calls[0].url, `https://api.telegram.org/bot${TOKEN}/getMe`);
+    assert.equal(api.of('getUpdates')[0].body.timeout, 40);
+    api.push([msg(1, { from: { id: 44 }, text: 'hi', entities: [{ type: 'text_mention', offset: 0, length: 2, user: { id: 7 } }] })]);
+    await flush();
+    assert.deepEqual(messages[0], {
+      chatId: 'undefined', messageId: '10', userId: '44', userName: '44', text: 'hi', isDirect: false, mentioned: true, chatTitle: '',
+    });
+    api.push([msg(2, { from: { id: 45, username: 'named_user' }, chat: {}, text: 'name fallback' })]);
+    await flush();
+    assert.equal(messages[1].userName, '@named_user');
+    await c.stop();
+
+    const quietApi = fakeApi();
+    globalThis.fetch = quietApi.fetchImpl;
+    const quiet = createConnector({ token: TOKEN, apiBase: 'http://fake.local', pollTimeout: 1 });
+    await quiet.start();
+    quietApi.push([msg(2, { from: kada, chat: priv, text: 'listener defaults to a no-op' })]);
+    await flush();
+    await quiet.stop();
+
+    const missing = createConnector(null);
+    await assert.rejects(missing.start(), (error) => error.fatal === true && /no bot token/.test(error.message));
+  } finally {
+    globalThis.fetch = beforeFetch;
+    if (beforeBase === undefined) delete process.env.BOTS_TELEGRAM_API;
+    else process.env.BOTS_TELEGRAM_API = beforeBase;
+  }
+});
+
+test('the built-in sleep completes a retry and aborts it when stop wins', async () => {
+  let attempts = 0;
+  const api = fakeApi({ getMe: () => (attempts++ === 0 ? (() => { throw new TypeError('temporary network error'); })() : json({ ok: true, result: ME })) });
+  const c = createConnector({ token: TOKEN, fetchImpl: api.fetchImpl, apiBase: 'http://fake.local', pollTimeout: 1 });
+  await c.start();
+  assert.equal(api.of('getMe').length, 2, 'the built-in timer lets a retry finish');
+  await c.stop();
+
+  const waitingApi = fakeApi({ getMe: () => { throw new TypeError('temporary network error'); } });
+  const waiting = createConnector({ token: TOKEN, fetchImpl: waitingApi.fetchImpl, apiBase: 'http://fake.local' });
+  const starting = waiting.start();
+  await flush();
+  await waiting.stop();
+  await assert.rejects(starting, /stopped/);
+});
+
+test('Bot API error bodies, network causes, and rate-limit retry caps keep useful fallbacks', async () => {
+  let getMeCalls = 0;
+  const malformed = fakeApi({ getMe: () => {
+    if (getMeCalls++ === 0) return { status: 502, json: async () => { throw new Error('bad JSON'); } };
+    return json({ ok: true, result: ME });
+  } });
+  const started = connector(malformed);
+  await started.c.start();
+  assert.match(started.seen.statuses.find((status) => /HTTP 502/.test(status.detail ?? '')).detail, /HTTP 502/);
+  await started.c.stop();
+
+  const errors = [
+    Object.assign(new Error('fetch failed'), { cause: { message: 'proxy disconnected' } }),
+    new Error('connection refused'),
+    {},
+  ];
+  const network = fakeApi({ getMe: () => {
+    if (errors.length) throw errors.shift();
+    return json({ ok: true, result: ME });
+  } });
+  const retried = connector(network);
+  await retried.c.start();
+  assert.deepEqual(retried.seen.sleeps, [1000, 2000, 4000]);
+  assert.ok(retried.seen.statuses.some((status) => /proxy disconnected/.test(status.detail ?? '')));
+  assert.ok(retried.seen.statuses.some((status) => /connection refused/.test(status.detail ?? '')));
+  assert.ok(retried.seen.statuses.some((status) => /network error/.test(status.detail ?? '')));
+  await retried.c.stop();
+
+  let limited = 0;
+  const limitedApi = fakeApi({
+    getMe: () => (limited++ === 0 ? json({ ok: false, error_code: 429, description: 'slow down', parameters: { retry_after: 0 } }, 429) : json({ ok: true, result: ME })),
+    send: () => json({ ok: false, error_code: 429, description: 'slow down' }, 429),
+  });
+  const rate = connector(limitedApi);
+  await rate.c.start();
+  assert.deepEqual(rate.seen.sleeps, [1000], 'a zero retry_after becomes one second');
+  await assert.rejects(rate.c.send('named-chat', 'text'), (error) => error.code === 429);
+  assert.equal(limitedApi.of('sendMessage').length, 5, 'the fifth 429 is returned instead of retrying forever');
+  assert.deepEqual(rate.seen.sleeps.slice(1), [1000, 1000, 1000, 1000]);
+  assert.equal(limitedApi.of('sendMessage')[0].body.chat_id, 'named-chat');
+  await rate.c.stop();
+});
+
+test('poll retries webhook and rate limits once, drops malformed batches, and reports unexpected loop failures', async () => {
+  const api = fakeApi({
+    deleteWebhook: () => json({ ok: false, error_code: 500, description: 'webhook cleanup failed' }, 500),
+  });
+  const { c, seen } = connector(api);
+  await c.start();
+  api.push(() => json({ ok: false, error_code: 409, description: 'webhook is active' }, 409));
+  api.push(() => json({ ok: false, error_code: 409, description: 'webhook is still active' }, 409));
+  api.push(() => json({ ok: false, error_code: 429, description: 'slow down' }, 429));
+  api.push(() => json({ ok: true, result: null }));
+  await flush(20);
+  assert.equal(api.of('deleteWebhook').length, 1, 'a failed webhook cleanup is not repeated');
+  assert.ok(seen.logs.some((line) => line.includes('deleteWebhook: Telegram deleteWebhook: webhook cleanup failed')));
+  assert.deepEqual(seen.sleeps, [30_000, 30_000, 5000]);
+  await c.stop();
+
+  const failSleep = fakeApi();
+  const broken = createConnector({
+    token: TOKEN,
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/getUpdates')) throw new Error('poll transport failed');
+      return failSleep.fetchImpl(url, init);
+    },
+    apiBase: 'http://fake.local',
+    pollTimeout: 1,
+    onStatus: (status) => failSleep.calls.push({ status }),
+    log: (line) => failSleep.calls.push({ log: line }),
+    sleep: async () => { throw new Error('sleep failed'); },
+  });
+  await broken.start();
+  await flush();
+  assert.ok(failSleep.calls.some((call) => call.status?.state === 'error' && /sleep failed/.test(call.status.detail)));
+  await broken.stop();
+});
+
+test('startup handles rate limits, timeout errors, status fallbacks, and stop during authentication', async () => {
+  let authCalls = 0;
+  const limited = fakeApi({
+    getMe: () => authCalls++ === 0
+      ? json({ ok: false, error_code: 429, parameters: { retry_after: 3 } }, 429)
+      : json({ ok: true, result: { id: 8, username: 'fallback_name' } }),
+  });
+  const resumed = connector(limited);
+  assert.deepEqual(await resumed.c.start(), { id: '8', username: 'fallback_name', name: 'fallback_name' });
+  assert.deepEqual(resumed.seen.sleeps, [3000]);
+  await resumed.c.stop();
+
+  let missingRetryAfterCalls = 0;
+  const missingRetryAfter = fakeApi({
+    getMe: () => missingRetryAfterCalls++ === 0
+      ? json({ ok: false, error_code: 429, description: 'slow down' }, 429)
+      : json({ ok: true, result: {} }),
+  });
+  const defaultRetry = connector(missingRetryAfter);
+  assert.deepEqual(await defaultRetry.c.start(), { id: '', username: '', name: '' });
+  assert.deepEqual(defaultRetry.seen.sleeps, [5000]);
+  await defaultRetry.c.stop();
+
+  let attempts = 0;
+  const timeouts = fakeApi({ getMe: () => {
+    if (attempts++ === 0) throw Object.assign(new Error('request timed out'), { name: 'TimeoutError' });
+    return json({ ok: true, result: ME });
+  } });
+  const timed = connector(timeouts);
+  await timed.c.start();
+  assert.match(timed.seen.statuses.find((status) => /timed out/.test(status.detail ?? '')).detail, /timed out/);
+  await timed.c.stop();
+
+  let rejectGetMe;
+  const pending = createConnector({
+    token: TOKEN,
+    apiBase: 'http://fake.local',
+    fetchImpl: () => new Promise((_, reject) => { rejectGetMe = reject; }),
+  });
+  const starting = pending.start();
+  await flush();
+  await pending.stop();
+  rejectGetMe(new Error('authentication request ended'));
+  await assert.rejects(starting, /connector was stopped/);
+});
+
+test('polling stops cleanly when status callbacks stop it or a success arrives after stop', async () => {
+  const api = fakeApi();
+  let connectorRef;
+  connectorRef = createConnector({
+    token: TOKEN,
+    fetchImpl: api.fetchImpl,
+    apiBase: 'http://fake.local',
+    pollTimeout: 1,
+    onStatus: (status) => {
+      if (status.state === 'connecting' && /poll interrupted/.test(status.detail ?? '') && connectorRef) void connectorRef.stop();
+    },
+  });
+  await connectorRef.start();
+  api.push(() => { throw new Error('poll interrupted'); });
+  await flush(20);
+  await connectorRef.stop();
+  assert.equal(api.of('getUpdates').length, 1);
+
+  const successApi = fakeApi();
+  let stopping;
+  const afterStop = createConnector({
+    token: TOKEN,
+    apiBase: 'http://fake.local',
+    pollTimeout: 1,
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/getUpdates') && JSON.parse(init.body).timeout !== 0) {
+        stopping = afterStop.stop();
+        return json({ ok: true, result: [msg(1, { from: kada, chat: priv, text: 'late update' })] });
+      }
+      return successApi.fetchImpl(url, init);
+    },
+    onMessage: () => assert.fail('a result received after stop must not be delivered'),
+  });
+  await afterStop.start();
+  await stopping;
+  assert.equal(successApi.of('getUpdates').length, 0);
+});
+
+test('message and polling fallbacks preserve useful details for primitive errors', async () => {
+  const api = fakeApi();
+  const seen = { logs: [], statuses: [] };
+  const c = createConnector({
+    token: TOKEN,
+    fetchImpl: api.fetchImpl,
+    apiBase: 'http://fake.local',
+    pollTimeout: 1,
+    onMessage: () => { throw 'handler exploded'; },
+    onStatus: (status) => seen.statuses.push(status),
+    log: (line) => seen.logs.push(line),
+    sleep: async () => { throw 'sleep exploded'; },
+  });
+  await c.start();
+  api.push([msg(1, { from: kada, chat: priv, text: 'trigger callback' })]);
+  api.push(() => { throw 'poll interrupted'; });
+  await flush(20);
+  assert.ok(seen.logs.some((line) => line.includes('message handler failed: handler exploded')));
+  assert.ok(seen.statuses.some((status) => status.state === 'error' && status.detail === 'sleep exploded'));
+  assert.ok(seen.logs.some((line) => line.includes('polling ended: sleep exploded')));
+  await c.stop();
+});
+
+test('send does not retry ordinary errors and surfaces an absent error code as HTTP status', async () => {
+  const api = fakeApi({ send: () => ({ status: 422, json: async () => ({ ok: false, description: 'invalid message' }) }) });
+  const { c } = connector(api);
+  await c.start();
+  await assert.rejects(c.send('123', 'text'), (error) => error.code === 422 && /invalid message/.test(error.message));
+  assert.equal(api.of('sendMessage').length, 1);
+  await c.stop();
+
+  let getMeCalls = 0;
+  const zero = fakeApi({
+    getMe: () => getMeCalls++ === 0
+      ? json({ ok: false, error_code: 0, description: 'unknown status' }, 200)
+      : json({ ok: true, result: ME }),
+  });
+  const zeroCode = connector(zero);
+  await zeroCode.c.start();
+  assert.deepEqual(zeroCode.seen.sleeps, [1000], 'a zero API error code uses the generic retry delay');
+  await zeroCode.c.stop();
 });

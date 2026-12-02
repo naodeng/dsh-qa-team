@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { KEEP_ASKS, NEED_ID_RE, clampNeedTitle, createNeeds, needStatus } from '../lib/needs.mjs';
+import { KEEP_ASKS, MAX_ASK, NEED_ID_RE, clampNeedTitle, createNeeds, needStatus, normalizeNeed } from '../lib/needs.mjs';
 import { stageOf } from '../lib/tickets.mjs';
 
 const dirOf = () => mkdtempSync(join(tmpdir(), 'bots-needs-'));
@@ -36,6 +37,49 @@ test('a need\'s status comes from its tasks: waiting for the person first, then 
   const gone = needStatus({ ...need, snapshot: { status: 'done', done: 2, total: 2 } }, [], stageOf);
   assert.deepEqual([gone.status, gone.done, gone.total], ['done', 2, 2]);
   assert.equal(needStatus(need, [], stageOf).status, 'working');
+  assert.equal(needStatus(need, null, stageOf).status, 'working');
+});
+
+test('stored needs reject invalid rows and normalize asks, links, dependencies and snapshots', () => {
+  assert.equal(normalizeNeed(null), null);
+  assert.equal(normalizeNeed({ id: 'bad', title: 'No id' }), null);
+  assert.equal(normalizeNeed({ id: 'naaaaaaaa', title: '   ' }), null);
+  assert.equal(normalizeNeed({ id: null, title: 'No id' }), null);
+  assert.equal(clampNeedTitle(null), '');
+
+  const normalized = normalizeNeed({
+    id: 'naaaaaaaa', title: '  Need   normalized  ', botId: 7, origin: { who: 'Requester' },
+    asks: [null, { text: '  ' }, { text: 7 }, { id: 4, at: 'bad', text: ' first ', via: 4, who: 4 }, { id: 'ask-2', at: 12, text: 'x'.repeat(MAX_ASK + 5), via: 'panel', who: 'Person' }],
+    tickets: [null, 3, 't1', '', 't1'], createdAt: 0, updatedAt: 'bad', auto: true,
+    closed: { at: 0, by: 'mystery', outcome: 'done' }, projectId: 'pjabcdefgh', number: 3,
+    description: '  Keep this description.  ', todo: true,
+    after: ['naaaaaaaa', 'nbbbbbbbb', 'nbbbbbbbb', 'bad', null], startWith: '  bot-helper  ',
+    links: [null, { kind: 'other', ref: 'acme/site#1' }, { kind: 'github' }, { kind: 'github', ref: 'bad ref' }, { kind: 'github', ref: 'acme/site#1', url: 'javascript:bad' }],
+    mergedInto: 'ncccccccc', snapshot: { status: 'working', done: 3.7, total: -1, failed: 'bad', stalled: 2.3, at: 12, ignored: true },
+  });
+  assert.equal(normalized.title, 'Need normalized');
+  assert.equal(normalized.botId, '');
+  assert.deepEqual(normalized.origin, { who: 'Requester' });
+  assert.equal(normalized.asks.length, 2);
+  assert.equal(normalized.asks[0].at, 0);
+  assert.equal(normalized.asks[0].id, undefined);
+  assert.equal(normalized.asks[1].text.length, MAX_ASK);
+  assert.deepEqual(normalized.tickets, ['t1']);
+  assert.equal(normalized.updatedAt, normalized.createdAt);
+  assert.deepEqual(normalized.closed, { at: normalized.createdAt, by: 'dispatcher', outcome: 'done' });
+  assert.deepEqual(normalized.after, ['nbbbbbbbb']);
+  assert.equal(normalized.startWith, 'bot-helper');
+  assert.deepEqual(normalized.links, [{ kind: 'github', ref: 'acme/site#1' }]);
+  assert.deepEqual(normalized.snapshot, { status: 'working', done: 4, total: 0, failed: 0, stalled: 2, at: 12 });
+
+  const invalidOptions = normalizeNeed({ id: 'nbbbbbbbb', title: 'No extras', projectId: 'pjabcdefgh', description: ' ', links: 'not an array', after: 'not an array', mergedInto: 'bad', snapshot: { status: 'unknown' }, closed: false });
+  assert.equal(invalidOptions.projectId, undefined);
+  assert.equal(invalidOptions.description, undefined);
+  assert.equal(invalidOptions.links, undefined);
+  assert.equal(invalidOptions.after, undefined);
+  assert.equal(invalidOptions.mergedInto, undefined);
+  assert.equal(invalidOptions.snapshot, undefined);
+  assert.equal(invalidOptions.closed, undefined);
 });
 
 test('needs are created, take tasks and the person\'s words, and persist', () => {
@@ -60,6 +104,58 @@ test('needs are created, take tasks and the person\'s words, and persist', () =>
   // Titles are one line, clipped.
   assert.equal([...clampNeedTitle('x'.repeat(200))].length, 80);
   assert.throws(() => needs.create({ title: '   ' }), /title/);
+});
+
+test('need actions handle missing targets, duplicate messages and reassigned tickets', () => {
+  const needs = createNeeds(dirOf(), { now: () => T0 });
+  const first = needs.create({ title: 'First need' });
+  const second = needs.create({ title: 'Second need' });
+  assert.equal(needs.get(`need/${first.id}`).id, first.id);
+  assert.equal(needs.get(null), undefined);
+  assert.equal(needs.byTicket(null), undefined);
+  assert.equal(needs.byTicket('missing'), undefined);
+  assert.equal(needs.addTicket('missing', 't1'), undefined);
+  assert.equal(needs.addAsks(first.id, null), first);
+  needs.addAsks(first.id, [{ text: 42 }, { text: 'same words', at: 7 }, { text: 'same words', at: 7 }]);
+  assert.deepEqual(needs.get(first.id).asks.map((a) => a.text), ['same words']);
+  needs.addTicket(first.id, 'shared-ticket');
+  needs.addTicket(second.id, 'shared-ticket');
+  assert.deepEqual(needs.get(first.id).tickets, []);
+  assert.deepEqual(needs.get(second.id).tickets, ['shared-ticket']);
+  needs.addTicket(second.id, 'shared-ticket');
+  assert.equal(needs.rename('missing', 'Other'), undefined);
+  assert.equal(needs.rename(first.id, '  '), undefined);
+  assert.equal(needs.merge('missing', second.id), undefined);
+  assert.equal(needs.merge(second.id, second.id), undefined);
+  assert.equal(needs.close('missing'), undefined);
+  assert.deepEqual(needs.close(second.id).closed, { at: T0, by: 'dispatcher' });
+  assert.equal(needs.start('missing'), undefined);
+  assert.equal(needs.start(first.id, { botId: 7 }).botId, '');
+  assert.equal(needs.restore('missing'), undefined);
+  assert.equal(needs.wait('missing'), undefined);
+  needs.wait(first.id, { after: [second.id, first.id, second.id, 'bad'], startWith: '  bot-worker  ' });
+  assert.deepEqual(needs.get(first.id).after, [second.id]);
+  assert.equal(needs.get(first.id).startWith, 'bot-worker');
+  needs.file(first.id, { projectId: 'pjabcdefgh', number: '2' });
+  assert.equal(needs.get(first.id).projectId, undefined);
+  assert.equal(needs.get(first.id).number, undefined);
+  assert.equal(needs.file('missing'), undefined);
+  assert.equal(needs.unfile('unrelated-project'), 0);
+  assert.equal(needs.describe('missing', 'text'), undefined);
+  assert.equal(needs.describe(first.id, null).description, undefined);
+  assert.equal(needs.snapshot('missing', { status: 'working' }), undefined);
+  assert.equal(needs.snapshot(first.id, null), first);
+  assert.equal(needs.snapshot(first.id, { status: 'unknown' }), first);
+  assert.equal(needs.prune({ keepSettled: 100 }), 0);
+});
+
+test('create retries an ID already on disk', () => {
+  const dir = dirOf();
+  writeFileSync(join(dir, 'needs.json'), JSON.stringify({ version: 1, needs: [{ id: 'naaaaaaaa', title: 'Existing' }] }));
+  let calls = 0;
+  const needs = createNeeds(dir, { idFactory: () => ['naaaaaaaa', 'nbbbbbbbb'][calls++] });
+  assert.equal(needs.create({ title: 'New' }).id, 'nbbbbbbbb');
+  assert.equal(calls, 2);
 });
 
 test('rename, merge and close; merged needs point at the one that took them', () => {
@@ -116,6 +212,98 @@ test('an unreadable needs file is set aside, not written over', () => {
   needs.create({ title: 'Fresh' });
   assert.ok(readdirSync(dir).some((f) => f.startsWith('needs.json.corrupt-')));
   assert.equal(JSON.parse(readFileSync(join(dir, 'needs.json'), 'utf8')).needs.length, 1);
+});
+
+test('corrupt-file recovery keeps old backups and tolerates a failed rename', () => {
+  const dir = dirOf();
+  const file = join(dir, 'needs.json');
+  const firstBackup = `${file}.corrupt-${T0}`;
+  writeFileSync(file, '{broken');
+  writeFileSync(firstBackup, 'earlier backup');
+  const needs = createNeeds(dir, { now: () => T0 });
+  assert.deepEqual(needs.list(), []);
+  assert.equal(readFileSync(firstBackup, 'utf8'), 'earlier backup');
+  assert.equal(readFileSync(`${firstBackup}-1`, 'utf8'), '{broken');
+
+  const failed = dirOf();
+  const failedFile = join(failed, 'needs.json');
+  writeFileSync(failedFile, '{leave me');
+  const original = fs.renameSync;
+  try {
+    fs.renameSync = () => { throw new Error('rename unavailable'); };
+    syncBuiltinESMExports();
+    const store = createNeeds(failed, { now: () => T0 });
+    assert.deepEqual(store.list(), []);
+  } finally {
+    fs.renameSync = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(failedFile, 'utf8'), '{leave me');
+});
+
+test('loads duplicate and merged rows, follows bounded aliases and prunes stale pointers', () => {
+  const dir = dirOf();
+  const row = (id, over = {}) => ({ id, title: id, createdAt: 1, updatedAt: 1, ...over });
+  const needs = [
+    row('n00000001', { snapshot: { status: 'done', done: 1, total: 1 } }),
+    row('n00000002', { mergedInto: 'n00000001' }),
+    row('n00000003', { mergedInto: 'ngone0001' }),
+    row('n00000004'),
+    row('n00000004', { title: 'Duplicate row' }),
+    row('n00000005', { mergedInto: 'n00000004' }),
+    row('n00000006', { closed: { at: 5, by: 'user' } }),
+  ];
+  for (let i = 0; i < 10; i += 1) {
+    needs.push(row(`n1${String(i).padStart(7, '0')}`, i < 9 ? { mergedInto: `n1${String(i + 1).padStart(7, '0')}` } : {}));
+  }
+  writeFileSync(join(dir, 'needs.json'), JSON.stringify({ version: 1, needs }));
+  const store = createNeeds(dir);
+  assert.equal(store.list().filter((need) => need.id === 'n00000004').length, 1);
+  assert.equal(store.get('n00000005').id, 'n00000004');
+  assert.equal(store.get('n00000003'), undefined, 'a missing target leaves no resolvable need');
+  assert.equal(store.get('n10000000'), undefined, 'an alias chain longer than eight hops is not followed indefinitely');
+  assert.equal(store.prune({ keepSettled: 0 }), 4);
+  assert.equal(store.get('n00000001'), undefined);
+  assert.equal(store.get('n00000002'), undefined);
+  assert.equal(store.get('n00000003'), undefined);
+  assert.equal(store.get('n00000006'), undefined, 'a closed need without a snapshot is settled');
+  assert.equal(store.get('n00000005').id, 'n00000004');
+});
+
+test('file read and write errors stay visible or recover on a later write', () => {
+  const unreadable = dirOf();
+  mkdirSync(join(unreadable, 'needs.json'));
+  assert.throws(() => createNeeds(unreadable).list(), /cannot read .*needs\.json \(EISDIR\)/);
+
+  const noCode = dirOf();
+  const originalRead = fs.readFileSync;
+  try {
+    fs.readFileSync = () => { throw Object.assign(new Error('custom read failure'), { code: null }); };
+    syncBuiltinESMExports();
+    assert.throws(() => createNeeds(noCode).list(), /cannot read .*\(custom read failure\)/);
+    fs.readFileSync = () => { throw { code: null }; };
+    syncBuiltinESMExports();
+    assert.throws(() => createNeeds(noCode).list(), /cannot read .*\(\[object Object\]\)/);
+  } finally {
+    fs.readFileSync = originalRead;
+    syncBuiltinESMExports();
+  }
+
+  const dir = dirOf();
+  const needs = createNeeds(dir, { now: () => T0 });
+  assert.deepEqual(needs.list(), []);
+  const file = join(dir, 'needs.json');
+  mkdirSync(file);
+  const seen = [];
+  needs.onChange(() => { throw new Error('listener failure'); });
+  needs.onChange((need) => seen.push(need?.title ?? null));
+  const first = needs.create({ title: 'Kept in memory' });
+  assert.equal(needs.get(first.id), first);
+  assert.deepEqual(seen, ['Kept in memory']);
+  rmSync(file, { recursive: true });
+  const second = needs.create({ title: 'Saved after recovery' });
+  assert.deepEqual(seen, ['Kept in memory', 'Saved after recovery']);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).needs.map((need) => need.title), ['Kept in memory', 'Saved after recovery']);
 });
 
 // --- the board (Bots 0.12) ------------------------------------------------------------------------

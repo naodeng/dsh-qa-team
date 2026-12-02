@@ -3,7 +3,11 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 What changed in each version of Bots, newest first, and what to do after upgrading. Bots tells you when a new
-version is out ([Updates](README.md#updates)).
+version is out ([Updates](README.en.md#updates)).
+
+## Unreleased — DSH-QA Team Fork
+
+- Fresh profiles now start with no bots. Added the bilingual six-role DSH-QA Team template; only explicit Hire creates the QA bots and imports role Skills in the selected UI language. Skills are pinned to naodeng/awesome-qa-skills commit 8ba5194e1c9ea3449c067503aaf73871852a81ba.
 
 ## 0.17.4 — 2026-11-24
 
@@ -26,7 +30,7 @@ version is out ([Updates](README.md#updates)).
 
 - **Tells you when a new version is out.** A card in the bottom-right corner, one for all installed `@kadaliao/dsh-*`
   plugins; **Update** has Harness install the new version and puts the old one back if that fails. See
-  [Updates](README.md#updates).
+  [Updates](README.en.md#updates).
 
 ## 0.17.2 — 2026-11-23
 
@@ -45,9 +49,9 @@ version is out ([Updates](README.md#updates)).
 
 - **Images in the chat.** Attach, paste or drop images in a bot's chat, a thread or a task; the bot sees them, and work
   it hands on takes them along. `bot_send_message` takes `images`. See
-  [The chat](README.md#the-chat-reply-to-a-message-to-open-a-thread).
+  [The chat](README.en.md#the-chat-reply-to-a-message-to-open-a-thread).
 - **Your own teams.** Make a team with your own name, description, colour and lead, or rename a hired one. See
-  [Hire a whole team](README.md#hire-a-whole-team-in-one-click).
+  [Hire a whole team](README.en.md#hire-a-whole-team-in-one-click).
 - **Team memory consolidation works on models that route by conversation** (OpenCode Go answered **Consolidate
   now** with `400 MissingSessionID`). Each consolidation call names a conversation of its own now.
 - **With Harness's sidebar collapsed**, the window buttons no longer sit over the Bots title and the **New bot** button.
@@ -57,7 +61,7 @@ version is out ([Updates](README.md#updates)).
 - **Feishu messages come with their chat context.** To use it, add the permission `im:message:readonly` to your Feishu
   app (and `im:message.group_msg` for the earlier messages of a topic, a sensitive scope an admin approves), then
   publish a new version of the app in the developer console. Until then messages arrive as before, and the Harness log
-  says once which permission is missing. See [Feishu / Lark](README.md#feishu--lark).
+  says once which permission is missing. See [Feishu / Lark](README.en.md#feishu--lark).
 - Chat history forwarded to the bot in a private chat is read now; it used to be dropped without a word.
 - Tasks opened from now on keep the chat message they came from (any chat app); tasks opened before stay as they were.
 
@@ -197,11 +201,11 @@ version is out ([Updates](README.md#updates)).
   avatars.
 - Bots, memory, scheduled tasks, topics, chat apps and pairings stay as they are. 0.8 adds `tickets.json` for tasks.
 - A team that already had bots switches to **Router**: the dispatcher stops doing work itself and loses the
-  tools listed under [The dispatcher as a router](README.md#the-dispatcher-as-a-router) in its own conversation, and
+  tools listed under [The dispatcher as a router](README.en.md#the-dispatcher-as-a-router) in its own conversation, and
   work handed from one bot to another becomes a task. The Bots panel says so once, with **Open its profile** and
   **Got it**; the notice waits until the team has a bot besides the dispatcher. (From 0.8 to 0.10 the dispatcher's
   **Profile** could switch **How it works** back to **Hands-on**; 0.11 has no such choice.)
-- Replies to chat apps follow the request they answer ([Chats and threads](README.md#chats-and-threads)); in 0.7 they
+- Replies to chat apps follow the request they answer ([Chats and threads](README.en.md#chats-and-threads)); in 0.7 they
   went to the chat of the latest request.
 - Thread history starts here: messages from before the upgrade belong to no thread, so reading a chat thread with
   `bot_recall` shows only what was said there since.

@@ -7,17 +7,21 @@ import {
   REPORT_CHARS,
   assignmentText,
   clip,
+  discussionNoteText,
   failedNoticeText,
   followUpNoticeText,
   nudgeText,
+  panelHeaderText,
   readResource,
   recoveryNoteText,
   reminderText,
   reportRelayText,
   retryText,
   shownNoticeText,
+  sourceText,
   stalledNoticeText,
   ticketCard,
+  threadNewsText,
 } from '../lib/cards.mjs';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -280,6 +284,9 @@ test('tickets: open ones first, newest first, 20 a page, at most 50', async () =
   assert.equal(last.next_offset, undefined);
   const none = await readResource('tickets', { tickets: [] });
   assert.deepEqual(none, { ref: 'tickets', items: [], total: 0 });
+  const unknownStage = await readResource('tickets', { tickets: [ticket('t0000unk1', { stage: 'unrecognized', ended: true, updatedAt: 'not-a-time' }), ticket('t0000unk2', { stage: 'unrecognized', ended: false, updatedAt: null })] });
+  assert.deepEqual(unknownStage.items.map((item) => item.id), ['t0000unk2', 't0000unk1']);
+  await readResource('tickets', { tickets: [ticket('t0000sort1', { updatedAt: null }), ticket('t0000sort2', { updatedAt: 'not-a-time' })] });
 });
 
 test('ticket/<id>: card, assignment preview and where to read more', async () => {
@@ -319,6 +326,9 @@ test('text, reports and transcript come in 4000-character pages', async () => {
   const rest = await readResource('ticket/t0000pag1/reports', { ...opts, offset: 4000 });
   assert.match(rest.text, /· progress ---\nfirst$/);
   assert.match((await readResource('ticket/t0000emp1/reports', { tickets: [ticket('t0000emp1')] })).text, /No reports on task t0000emp1 yet/);
+  const emojiPage = await readResource('ticket/t0000emj1/text', { tickets: [ticket('t0000emj1', { text: `${'a'.repeat(3999)}😀z` })] });
+  assert.equal(emojiPage.text.length, 3999, 'a page ends before a split surrogate pair');
+  assert.equal(emojiPage.next_offset, 3999);
 
   const transcript = async (tk) => [{ role: 'user', text: `Assignment of ${tk.id}` }, { role: 'assistant', text: 'z'.repeat(4100) }];
   const tr = await readResource('ticket/t0000pag1/transcript', { ...opts, transcript });
@@ -340,6 +350,10 @@ test('thread/<key>: label, subscribed tickets and recent messages', async () => 
   const tg = await readResource(`thread/${TG}`, opts);
   assert.equal(tg.recent, undefined);
   assert.deepEqual(tg.items.map((i) => i.id), ['t0000sib1', 't0000kid2']);
+  const missingText = await readResource(`thread/${SLACK}`, { ...opts, threads: { ...opts.threads, recent: async () => [{}] } });
+  assert.equal(missingText.recent[0].text, undefined, 'compact message rows omit empty text');
+  const missingWho = threadNewsText({ threads: [{ text: 'a replied-to message', said: [{ who: 'Lee', text: 'follow-up' }] }] });
+  assert.match(missingWho, /On a message:/);
   await assert.rejects(readResource('thread/slack:acme:nope', opts), /no thread slack:acme:nope/);
 });
 
@@ -430,4 +444,142 @@ test('children come from the store when it has them', async () => {
   const r = await readResource('ticket/t0000pp01', { tickets: store, bots });
   assert.deepEqual(r.card.children, ['t0000kk01']);
   assert.deepEqual(ticketCard(parent, { bots, children: ['t0000kk01'] }).children, ['t0000kk01']);
+});
+
+test('notice builders cover empty, alternate and clipped source details', () => {
+  assert.equal(clip(`${'a'.repeat(5)}😀x`, 7).text, `${'a'.repeat(5)}…`, 'a high surrogate at the cut is removed');
+  const t = ticket('t0000met1', { text: 'same  words', title: '', requester: undefined, origin: { via: 'custom-app', said: 'same words', context: '  ', ids: { chat: 'C1', message: 'M1', root: 'M1' } }, reports: [] });
+  const card = ticketCard(t, { bots: {}, threads: {}, waitingFor: () => 'approval needed' });
+  assert.equal(card.bot, '(removed bot)');
+  assert.equal(card.requester, 'user');
+  assert.equal(card.waiting_for, 'approval needed');
+  assert.equal(card.last_report, undefined);
+  assert.equal(card.updated_at, new Date(at(30)).toISOString());
+  assert.equal(ticketCard({ ...t, updatedAt: 'not-a-date' }).updated_at, undefined);
+  const sparse = ticketCard({ id: 't0000sps1', botId: 'gone', title: null, requester: null, origin: null, threads: null, reports: null, text: null, updatedAt: null }, {
+    bots: (id) => id === 'gone' ? { handle: 'live' } : undefined,
+    stageOf: () => '',
+  });
+  assert.equal(sparse.bot, '@live');
+  assert.equal(sparse.requester, 'user');
+  assert.equal(sparse.origin, undefined);
+  assert.equal(sparse.threads, undefined);
+  assert.equal(sparse.last_report, undefined);
+  assert.equal(sparse.updated_at, undefined);
+  assert.equal(ticketCard({ ...t, requester: { kind: 'user', ticketId: 'parent-1' }, board: true }).requester, 'user');
+
+  const source = sourceText({ ...t, origin: { ...t.origin, said: 'A distinct request', context: 'Project context', ids: { chat: 'C1', message: 'M1', root: 'R1' } } });
+  assert.match(source, /What the person wrote in custom-app/);
+  assert.match(source, /Project context/);
+  assert.match(source, /chat C1, message M1, thread root R1/);
+  assert.doesNotMatch(sourceText(t), /What .* wrote/, 'the task already repeats the quoted request');
+  assert.equal(sourceText({ text: '' }), '');
+  assert.equal(sourceText({ origin: { context: 'Only context' } }), 'Only context');
+
+  const assignment = assignmentText({ ...t, text: '', origin: { said: 's'.repeat(5000), context: '' } }, { bots: new Map(), cardOf: () => 'Board: Release 12' });
+  assert.match(assignment, /the user: /);
+  assert.match(assignment, /Board: Release 12/);
+  assert.match(assignment, /\(no details: the title is the whole task\)/);
+  assert.match(assignment, /4000 of 5\d{3} characters shown/);
+  assert.match(assignmentText({ ...t, text: null, title: null, requester: { kind: 'user', ticketId: 'parent-1' }, board: true }), /task parent-1/);
+  assert.match(reportRelayText(t, {}, { bots: new Map() }), /status: progress/);
+  assert.match(reportRelayText(t, { status: 'unknown', text: '  ' }), /\(empty report\)/);
+  assert.match(reportRelayText(t, { status: 'unknown', text: 'note' }), /No action needed; more reports will follow\./);
+
+  assert.match(followUpNoticeText({ thread: { key: SLACK, label: '#release' }, tickets: [t, { ...t, id: 't0000met2' }], text: '' }, { bots }), /Someone in #release wrote about tasks/);
+  assert.match(shownNoticeText(t, { status: 'question' }), /The person answers it there/);
+  assert.match(shownNoticeText(t, { status: 'blocked' }), /unless you can unblock the task/);
+  assert.match(threadNewsText({ threads: [{ who: 'Kada', text: '', said: [{ who: 'Lee', text: '  hello  ' }] }] }), /On an earlier message:.*Lee: "hello"/s);
+  assert.equal(threadNewsText({ threads: [null, { said: [] }] }), '');
+});
+
+test('panel and discussion notes cover optional topic, reply and inexact thread context', () => {
+  const open = [{ id: 't0000pan1', title: 'Check release', botId: 'b-coder', stage: 'working' }];
+  assert.equal(panelHeaderText(), '[Panel]');
+  const panel = panelHeaderText({ topic: 'topic-1', replyTo: { text: ' quoted line ', who: '' }, open }, { bots });
+  assert.match(panel, /\(thread topic-1\)/);
+  assert.match(panel, /In reply to a message: "quoted line"/);
+  assert.match(panel, /Open tasks: t0000pan1/);
+  assert.match(discussionNoteText({ text: 'Review this', who: 'Kada', exact: false, quoted: { text: 'Also this', who: '' } }), /conversation above may go on past that message/);
+  assert.match(discussionNoteText({ text: '', exact: false }), /replies to an earlier message/);
+  assert.match(discussionNoteText({ text: 'A note', exact: true }), /not visible here/);
+});
+
+test('remaining notice and transcript fallbacks keep their public defaults', async () => {
+  const noOrigin = { id: 't0000def1', botId: 'b-missing', title: null, text: null, requester: { kind: 'user' }, origin: null, threads: null, reports: [{ status: 'progress' }], updatedAt: 0, retries: 0 };
+  assert.match(assignmentText({ ...noOrigin, board: true }), /the user, from the board/);
+  assert.match(assignmentText(noOrigin), /New task t0000def1 from the user: /);
+  assert.match(followUpNoticeText(), /Someone wrote about tasks/);
+  assert.match(shownNoticeText(noOrigin, {}), /status: done/);
+  assert.match(failedNoticeText(noOrigin), /failed\./);
+  assert.match(retryText(noOrigin), /\[Retry\]/);
+  assert.match(reminderText(null), /settled: \./);
+  assert.match(shownNoticeText(noOrigin, {}), /The task is done/);
+  assert.match(reportRelayText({ ...noOrigin, parentId: 'parent-1' }, { status: 'done' }), /Pass the result on/);
+  assert.match(discussionNoteText(), /replies to an earlier message/);
+  assert.match(threadNewsText({ threads: [{ said: [{}, 'plain entry'] }] }), /On an earlier message/);
+  assert.match(recoveryNoteText(noOrigin), /task t0000def1: ""/);
+  assert.match(nudgeText(noOrigin), /Task t0000def1 \(""\)/);
+  assert.match(stalledNoticeText(noOrigin), /\(removed bot\)/);
+  assert.match(retryText(noOrigin, { attempt: 0, error: '' }), /temporary error\./);
+
+  const transcriptTicket = { ...noOrigin, sessionId: 'ticket-t0000def1' };
+  const transcript = await readResource('ticket/t0000def1/transcript', {
+    tickets: [transcriptTicket],
+    transcript: () => ['literal line', { who: 'Router', text: 'returned by name' }, {}, null],
+  });
+  assert.match(transcript.text, /^literal line/);
+  assert.match(transcript.text, /Router: returned by name/);
+  assert.match(transcript.text, /message: /);
+  assert.equal((await readResource('ticket/t0000def1/transcript', { tickets: [transcriptTicket], transcript: () => null })).text, undefined);
+  assert.equal((await readResource('ticket/t0000def1/text', { tickets: [noOrigin] })).text, undefined);
+  assert.match((await readResource('ticket/t0000def1/source', { tickets: [noOrigin] })).text, /keeps no chat message/);
+  assert.match((await readResource('ticket/t0000def1/reports', { tickets: [noOrigin] })).text, /progress/);
+  const ownScope = await readResource('ticket/t0000def1', { tickets: [{ ...noOrigin, threads: null }], viewer: { kind: 'ticket', ticketId: 't0000def1' } });
+  assert.equal(ownScope.card.id, 't0000def1');
+  const withSource = await readResource('ticket/t0000src1', { tickets: [ticket('t0000src1', { origin: { said: 'A separate message' } })] });
+  assert.ok(withSource.more.includes('ticket/t0000src1/source'));
+  await assert.rejects(readResource(null), /unknown ref/);
+  await assert.rejects(readResource('ticket/t0000shp1', { viewer: { kind: 'ticket', ticketId: 't0000shp1' } }), /is not on record/);
+});
+
+test('readResource accepts each documented store shape and handles empty pages', async () => {
+  const t = ticket('t0000shp1', { requester: { kind: 'user' }, origin: {}, reports: 'not-an-array', sessionId: 'ticket-t0000shp1' });
+  const source = { list: () => [t] };
+  assert.deepEqual((await readResource('tickets', { tickets: source })).items.map((x) => x.id), [t.id]);
+  assert.equal((await readResource('ticket/t0000shp1', { tickets: source })).card.id, t.id);
+  assert.deepEqual((await readResource('ticket/t0000shp1/reports', { tickets: [t] })).text, `No reports on task ${t.id} yet.`);
+  assert.deepEqual((await readResource('tickets', { tickets: {} })).items, []);
+  assert.deepEqual((await readResource('tickets')).items, []);
+  assert.equal((await readResource('ticket/t0000shp1', { tickets: [t], limit: 0, offset: -3 })).card.id, t.id);
+
+  const botMap = new Map([['b-coder', bots[1]]]);
+  assert.equal((await readResource('bot/coder', { tickets: [t], bots: botMap })).bot.handle, '@coder');
+  const botById = await readResource('bot/b-coder', { tickets: [t], bots: [{ id: 'b-coder', name: 'No handle' }] });
+  assert.equal(botById.bot.handle, '@undefined');
+  await assert.rejects(readResource('bot/nobody', { tickets: [t] }), /no bot @nobody/);
+
+  const completeStore = {
+    list: () => null,
+    get: (id) => id === t.id ? t : undefined,
+    children: (id) => id === t.id ? [{ id: 't0000kid9' }, null, { nope: true }] : null,
+  };
+  assert.equal((await readResource('tickets', { tickets: completeStore })).total, 0);
+  assert.deepEqual(ticketCard(t, { tickets: completeStore }).children, ['t0000kid9']);
+  assert.equal(ticketCard(t, { children: null }).children, undefined, 'empty card fields are omitted');
+  assert.equal(ticketCard(t, { tickets: { list: () => [t], children: () => null } }).children, undefined);
+
+  const thread = { key: SLACK, tickets: [t.id, 'unknown', null] };
+  const threadContext = { tickets: [t], threads: { get: (key) => key === SLACK ? thread : undefined } };
+  assert.equal((await readResource(`thread/${SLACK}`, threadContext)).total, 1);
+  const fallbackThread = await readResource(`thread/${SLACK}`, { ...threadContext, threads: { thread: () => ({ key: SLACK }), subscribers: () => null, recent: () => null } });
+  assert.equal(fallbackThread.total, 0);
+  assert.equal(fallbackThread.recent, undefined);
+  const noThreadList = await readResource(`thread/${SLACK}`, { tickets: [t], threads: { thread: () => ({ kind: 'chat', tickets: ['t0000shp1'] }) } });
+  assert.equal(noThreadList.thread.key, SLACK);
+  assert.equal(noThreadList.total, 1);
+  const noThreadSubscribers = await readResource(`thread/${SLACK}`, { tickets: [t], threads: { thread: () => ({ kind: 'chat' }) } });
+  assert.equal(noThreadSubscribers.total, 0);
+  await assert.rejects(readResource('tickets', { tickets: [t], viewer: { kind: 'restricted' } }), /cannot be traced/);
+  await assert.rejects(readResource('tickets', { tickets: [t], viewer: { kind: 'ticket' } }), /task is not on record/);
 });

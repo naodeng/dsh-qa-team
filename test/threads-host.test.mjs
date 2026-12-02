@@ -217,6 +217,7 @@ function boot({ home, pre, ...deps } = {}) {
     const fake = fakeChannels();
     const { services: _services, ...rest } = deps;
     const api = apply(h.ctx, {}, { prices: false, sweep: false, startupPumpMs: 5, loadConnector: fake.load, typingEveryMs: 5, complete: async () => ({ text: '{}', usage: {} }), ...rest });
+    if (!api.store.primary()) api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' }, { createdBy: 'user' });
     const call = (name, args, sessionId) => h.tools.get(name).execute(args, { agent: h.agentsById.get(sessionId) ?? { session: { id: sessionId } } });
     return { h, api, fake, call, home: process.env.DSH_HOME, dispose: () => h.effects.forEach((d) => d()) };
   } finally {
@@ -361,6 +362,28 @@ test('a reply to a bot\'s message is a thread: its conversation forked at that m
   env.dispose();
 });
 
+test('a Harness that cannot fork at an exact event falls back to the latest turn', async () => {
+  const env = await forgeChat();
+  const { api, h, forge, offer } = env;
+  const controller = h.services.sessionController;
+  const fork = controller.fork.bind(controller);
+  const attempts = [];
+  controller.fork = async (args) => {
+    attempts.push(args);
+    if (args.atSeq !== undefined) throw new Error('exact event forks are unavailable');
+    return fork(args);
+  };
+  try {
+    const thread = await sendPanel(api, forge, 'Reply with a host that only forks the latest turn.', offer.id);
+    assert.ok(thread.sessionId);
+    assert.equal(attempts.length, 2);
+    assert.ok(Number.isInteger(attempts[0].atSeq));
+    assert.deepEqual(attempts[1], { sessionId: forge.sessionId });
+  } finally {
+    env.dispose();
+  }
+});
+
 test('a reply to the person\'s own message forks after the answer it got; an older message is found in the log by time', async () => {
   const history = new Map();
   const env = await forgeChat({ history: async (sid) => history.get(sid) ?? null });
@@ -410,6 +433,129 @@ test('a reply to a task\'s message goes to the task; its later reports show in t
   const thread = await threadOf(api, atlas, q.id);
   assert.deepEqual(thread.items.map((m) => m.text), ['要查哪个区？', '海淀', '海淀：材料一样，窗口不同。']);
   env.dispose();
+});
+
+test('a panel reply falls back to a discussion thread when its task cannot take the message', async () => {
+  const env = await team();
+  const { api, h, atlas, sid, call } = env;
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the release notes.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  await h.step(task.sessionId, { answer: '' });
+  await call('bot_send_message', { status: 'question', text: 'Which release?' }, task.sessionId);
+  const question = (await chatOf(api, atlas)).items.find((m) => m.ticket === task.id && m.status === 'question');
+  const worker = h.agentsById.get(task.sessionId);
+  const warnings = [];
+  const warn = h.ctx.logger.warn;
+  worker.steer = () => { throw new Error('task session unavailable'); };
+  h.ctx.logger.warn = (line) => warnings.push(line);
+  try {
+    const reply = await sendPanel(api, atlas, 'The 2.4 release.', question.id);
+    assert.notEqual(reply.sessionId, task.sessionId, 'the bot continues the answer in a forked thread');
+    assert.ok(textOfMsg(h.agentsById.get(reply.sessionId).deliveries.at(-1).message).endsWith('\nThe 2.4 release.'));
+    assert.ok(warnings.some((line) => /panel reply did not reach task .*task session unavailable/.test(line)));
+    assert.ok(warnings.some((line) => /reply did not reach its task .*task session unavailable/.test(line)));
+  } finally {
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
+test('a task keeps a panel follow-up when its requester cannot receive the notice', async () => {
+  const env = await team();
+  const { api, h, atlas, sid, call } = env;
+  const [opened] = await h.step(sid, { calls: [{ name: 'bot_send_message', args: { to: '@forge', text: 'Check the release notes.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  await h.step(task.sessionId, { answer: '' });
+  await call('bot_send_message', { status: 'question', text: 'Which release?' }, task.sessionId);
+  const question = (await chatOf(api, atlas)).items.find((m) => m.ticket === task.id && m.status === 'question');
+  const router = h.agentsById.get(sid);
+  const inject = router.inject;
+  const warnings = [];
+  const warn = h.ctx.logger.warn;
+  router.inject = () => { throw new Error('dispatcher inbox unavailable'); };
+  h.ctx.logger.warn = (line) => warnings.push(line);
+  try {
+    const reply = await sendPanel(api, atlas, 'The 2.4 release.', question.id);
+    assert.equal(reply.sessionId, task.sessionId);
+    assert.equal(textOfMsg(h.agentsById.get(task.sessionId).deliveries.at(-1).message), 'The 2.4 release.');
+    assert.ok(warnings.some((line) => /follow-up notice for @atlas: dispatcher inbox unavailable/.test(line)));
+  } finally {
+    router.inject = inject;
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
+test('panel task threads read persisted session history through the optional persistence service', async () => {
+  const modes = new Map();
+  const stats = [];
+  const opens = [];
+  const reads = [];
+  const closes = [];
+  const persistence = {
+    async stat(sessionId) {
+      stats.push(sessionId);
+      const mode = modes.get(sessionId);
+      if (mode === 'stat-throws') throw new Error('stat unavailable');
+      if (mode === 'oversized') return { sizeBytes: 33 * 1024 * 1024, eventCount: 5001 };
+      if (mode === 'stat-empty') return undefined;
+      return { sizeBytes: 1024, eventCount: 5001 };
+    },
+    async open(sessionId, mode) {
+      opens.push([sessionId, mode]);
+      const kind = modes.get(sessionId);
+      if (kind === 'open-throws') throw new Error('open unavailable');
+      return {
+        async read(offset, limit) {
+          reads.push([sessionId, offset, limit]);
+          if (kind === 'read-throws') throw new Error('read unavailable');
+          if (kind === 'bad-shape') return { events: 'not-an-array' };
+          if (kind === 'empty-tail' && offset > 0) return { events: [] };
+          return { events: [{ type: 'session/created' }] };
+        },
+        async close() {
+          closes.push(sessionId);
+          if (kind === 'read-throws') throw new Error('close unavailable');
+        },
+      };
+    },
+  };
+  const env = boot({ services: { sessionPersistence: persistence } });
+  try {
+    const { api, h } = env;
+    const atlas = api.store.primary();
+    const root = await sendPanel(api, atlas, 'Persisted task thread');
+    const threadKey = `panel:${root.sessionId}:${root.message.id}`;
+    const cases = ['stat-throws', 'oversized', 'stat-empty', 'empty-tail', 'open-throws', 'read-throws', 'bad-shape'];
+    for (const [index, mode] of cases.entries()) {
+      const sessionId = `history-${index}`;
+      modes.set(sessionId, mode);
+      const task = api.tickets.create({ botId: atlas.id, text: `Task ${mode}`, requester: { kind: 'user' }, origin: { threadKey } });
+      api.tickets.start(task.id, { sessionId });
+      h.addAgent(sessionId);
+    }
+
+    const sent = await sendPanel(api, atlas, 'A persisted follow-up', root.message.id);
+    assert.equal(sent.sessionId, 'history-0');
+    for (let i = 0; i < cases.length; i += 1) assert.equal(api.tracked(`history-${i}`).history, true);
+    assert.deepEqual(stats.filter((sessionId) => sessionId.startsWith('history-')), cases.map((_mode, i) => `history-${i}`));
+    assert.deepEqual(opens.map(([sessionId]) => sessionId).filter((sessionId) => sessionId.startsWith('history-')), ['history-3', 'history-4', 'history-5', 'history-6']);
+    assert.deepEqual(reads.filter(([sessionId]) => sessionId === 'history-3').map(([, offset]) => offset), [1001, 0]);
+    assert.deepEqual(closes.filter((sessionId) => sessionId.startsWith('history-')), ['history-3', 'history-5', 'history-6']);
+
+    // A service without stat still reads from offset zero and closes its handle.
+    persistence.stat = undefined;
+    const noStat = api.tickets.create({ botId: atlas.id, text: 'Task without stat', requester: { kind: 'user' }, origin: { threadKey } });
+    api.tickets.start(noStat.id, { sessionId: 'history-no-stat' });
+    h.addAgent('history-no-stat');
+    await sendPanel(api, atlas, 'One more persisted follow-up', root.message.id);
+    assert.equal(api.tracked('history-no-stat').history, true);
+    assert.ok(opens.some(([sessionId, mode]) => sessionId === 'history-no-stat' && mode === 'read'));
+    assert.ok(reads.some(([sessionId, offset]) => sessionId === 'history-no-stat' && offset === 0));
+    assert.ok(closes.includes('history-no-stat'));
+  } finally {
+    env.dispose();
+  }
 });
 
 test('a thread of the dispatcher is a dispatcher too; a task it opens answers in the thread', async () => {
@@ -503,6 +649,140 @@ test('a quiet thread is archived, and the next reply brings the same conversatio
   env.dispose();
 });
 
+test('an idle thread stays available when its archive request fails', async () => {
+  let clock = Date.now();
+  const env = await forgeChat({ now: () => clock });
+  const { api, h, forge, offer } = env;
+  const warnings = [];
+  const warn = h.ctx.logger.warn;
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  h.services.workspaceRegistry.archiveSession = async () => { throw new Error('workspace archive unavailable'); };
+
+  try {
+    const thread = await sendPanel(api, forge, 'Can you explain that?', offer.id);
+    clock += 25 * 3_600_000;
+    await api.ticketUpkeep(clock);
+
+    assert.ok(warnings.some((message) => /archiving a thread of @forge: workspace archive unavailable/.test(message)));
+    assert.ok(!h.archived.includes(thread.sessionId), 'a failed archive does not mark the Session archived in the Harness');
+    const resumed = await sendPanel(api, forge, 'Continue here.', offer.id);
+    assert.equal(resumed.sessionId, thread.sessionId, 'the existing discussion remains usable');
+  } finally {
+    h.ctx.logger.warn = warn;
+    env.dispose();
+  }
+});
+
+test('deleting a bot completes when its thread and home conversations cannot be archived', async () => {
+  const env = await forgeChat();
+  const { api, h, forge, home, offer } = env;
+  const thread = await sendPanel(api, forge, 'Why does this happen?', offer.id);
+  const attempts = [];
+  h.services.workspaceRegistry.archiveSession = async (sessionId) => {
+    attempts.push(sessionId);
+    throw new Error('workspace archive unavailable');
+  };
+
+  const deleted = await api.routes.delete.post({ id: forge.id });
+
+  assert.deepEqual(deleted, { ok: true });
+  assert.ok(attempts.includes(home));
+  assert.ok(attempts.includes(thread.sessionId));
+  assert.equal(api.store.get(forge.id), undefined);
+  env.dispose();
+});
+
+test('a task added from a discussion follows that thread for the report', async () => {
+  const env = await forgeChat();
+  const { api, h, call, forge, home, offer } = env;
+  api.store.save({ name: 'Scout', bio: 'Researcher' });
+  const [opened] = await h.step(home, { calls: [{ name: 'bot_send_message', args: { to: '@scout', text: 'Check the release date.' } }] });
+  const task = api.tickets.get(opened.ticket.id);
+  const discussion = await sendPanel(api, forge, 'Why is the date uncertain?', offer.id);
+  const threadKey = discussion.message.thread;
+
+  const added = await call('bot_send_message', { ticket: task.id, text: 'Also confirm the timezone.' }, discussion.sessionId);
+
+  assert.match(added.text, /Added to task/);
+  assert.equal(api.tickets.get(task.id).showIn, threadKey);
+  assert.deepEqual(api.tickets.thread(threadKey).tickets, [task.id]);
+  env.dispose();
+});
+
+test('a failed thread unarchive falls back to a fresh fork when cosmetic metadata updates fail', async () => {
+  let clock = Date.now();
+  const env = await forgeChat({
+    now: () => clock,
+    services: { sessionTitle: { rename() { throw new Error('title service unavailable'); } } },
+  });
+  const { api, h, forge, offer } = env;
+  api.store.save({ id: forge.id, model: { provider: 'magpie', model: 'deepseek-chat' } });
+  const controller = h.services.sessionController;
+  const fork = controller.fork.bind(controller);
+  controller.fork = async (args) => {
+    const result = await fork(args);
+    h.agentsById.get(result.sessionId).model.select = () => { throw new Error('model unavailable'); };
+    return result;
+  };
+  try {
+    const first = await sendPanel(api, forge, 'Why is this still open?', offer.id);
+    await h.step(first.sessionId, { answer: 'The thread remains available.' });
+    api.finishTask(api.openTasks.get(first.sessionId));
+    clock += 25 * 3_600_000;
+    await api.ticketUpkeep(clock);
+    assert.ok(h.archived.includes(first.sessionId));
+
+    h.services.workspaceRegistry.unarchiveSession = async () => { throw new Error('workspace unavailable'); };
+    const recovered = await sendPanel(api, forge, 'Continue after archive.', offer.id);
+    assert.notEqual(recovered.sessionId, first.sessionId, 'the thread continues in a fresh Session when unarchive fails');
+    assert.deepEqual(h.forks.at(-1), { sessionId: first.sessionId }, 'the fallback resumes at the latest turn');
+  } finally {
+    env.dispose();
+  }
+});
+
+test('a thread reply is hidden when neither exact nor latest-turn forking can open it', async () => {
+  const env = await forgeChat();
+  const { api, h, forge, offer } = env;
+  const warnings = [];
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  h.services.sessionController.fork = async () => { throw new Error('fork service unavailable'); };
+
+  await assert.rejects(sendPanel(api, forge, 'This thread cannot be opened.', offer.id), /fork service unavailable/);
+
+  assert.ok(warnings.some((message) => /forking at event .*fork service unavailable/.test(message)));
+  const thread = await threadOf(api, forge, offer.id);
+  assert.ok(!thread.items.some((message) => message.text === 'This thread cannot be opened.'), 'the failed reply does not remain visible');
+  env.dispose();
+});
+
+test('a failed discussion delivery hides the reply and lets the next reply carry the thread note', async () => {
+  const env = await forgeChat();
+  const { api, h, forge, offer } = env;
+  const controller = h.services.sessionController;
+  const fork = controller.fork.bind(controller);
+  let restoreDelivery;
+  controller.fork = async (args) => {
+    const result = await fork(args);
+    const agent = h.agentsById.get(result.sessionId);
+    const followup = agent.followup;
+    agent.followup = () => { throw new Error('thread delivery unavailable'); };
+    restoreDelivery = () => { agent.followup = followup; };
+    return result;
+  };
+  try {
+    await assert.rejects(sendPanel(api, forge, 'The first reply cannot be delivered.', offer.id), /thread delivery unavailable/);
+    assert.ok(!(await threadOf(api, forge, offer.id)).items.some((message) => message.text === 'The first reply cannot be delivered.'));
+
+    restoreDelivery();
+    const sent = await sendPanel(api, forge, 'Try the thread again.', offer.id);
+    const branch = h.agentsById.get(sent.sessionId);
+    assert.match(textOfMsg(branch.deliveries.at(-1).message), /^\[Thread\]/, 'the failed first delivery releases its thread note claim');
+  } finally {
+    env.dispose();
+  }
+});
+
 test('the panel learns which Bots runs and when a new topic archived the conversation under it', async () => {
   const env = await forgeChat();
   const { api, forge } = env;
@@ -577,6 +857,21 @@ test('a 0.9 message filed under another topic shows in that thread, and in the c
   env.dispose();
 });
 
+test('removing a bot archives its live panel threads with their sessions', async () => {
+  const env = await forgeChat();
+  const { api, h, forge, home, offer } = env;
+  const thread = await sendPanel(api, forge, 'Can you explain that?', offer.id);
+  assert.equal(thread.sessionId, 'session-fork-1');
+
+  const removed = await api.routes.delete.post({ id: forge.id });
+
+  assert.equal(removed.ok, true);
+  assert.ok(h.archived.includes(home), 'the bot home is archived');
+  assert.ok(h.archived.includes(thread.sessionId), 'the live thread is archived');
+  assert.equal(api.store.get(forge.id), undefined);
+  env.dispose();
+});
+
 test('the dispatcher hands work to teammates only: never to itself, and it starts no Harness sub-agents; its teammates keep theirs', async () => {
   const env = await team();
   const { api, h, atlas, forge, sid, call } = env;
@@ -602,6 +897,24 @@ test('bot_reply into the panel succeeds: what Harness keeps of its result is pla
   assert.deepEqual(meta, JSON.parse(JSON.stringify(meta)));
   assert.ok(!Object.values(meta).includes(undefined));
   assert.equal((await chatOf(api, atlas)).items.filter((m) => m.text === '明天 7℃。').length, 1);
+  env.dispose();
+});
+
+test('bot_reply accepts its own panel topic and refuses another bot’s topic', async () => {
+  const env = await team();
+  const { h, api, atlas, forge, sid, first } = env;
+  const ownTopic = `panel:${sid}:${first.id}`;
+  const [shown] = await h.step(sid, { calls: [{ name: 'bot_reply', args: { text: 'The requirement is ready for review.', thread: ownTopic } }] });
+  assert.equal(shown.thread, ownTopic);
+  assert.ok((await threadOf(api, atlas, first.id)).items.some((message) => message.text === 'The requirement is ready for review.'));
+
+  const other = await sendPanel(api, forge, 'Forge-only question');
+  const foreignTopic = `panel:${other.sessionId}:${other.message.id}`;
+  await assert.rejects(
+    env.call('bot_reply', { text: 'This must stay private.', thread: foreignTopic }, sid),
+    /no topic .* in this bot's chat/,
+  );
+  await assert.rejects(env.call('bot_reply', { text: 'Unknown topic.', thread: `panel:${sid}:pnotfound1` }, sid), /no topic .* in this bot's chat/);
   env.dispose();
 });
 

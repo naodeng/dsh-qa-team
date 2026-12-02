@@ -27,7 +27,7 @@
  * keeps a connector running for each, so paired people can message the team
  * from that chat app and read the replies there.
  *
- * @module @kadaliao/dsh-bots
+ * @module dsh-qa-team
  */
 
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -53,12 +53,20 @@ import { createPriceCatalog, priceOf } from './lib/prices.mjs';
 import { createLedger, promptTokens, report, ticketUsage, todayByBot, usageRow } from './lib/usage.mjs';
 import { createSlots, createTickets, parkedOf, REPORT_STATUSES, sessionIdOf, stageOf } from './lib/tickets.mjs';
 import { clampNeedTitle, createNeeds, MAX_AFTER, MAX_DESCRIPTION, NEED_ID_RE, needStatus } from './lib/needs.mjs';
-import { CARD_REF_RE, createProjects, PROJECT_ID_RE } from './lib/projects.mjs';
+import { CARD_REF_RE, cleanKey, createProjects, projectDefaultDir, PROJECT_ID_RE, PROJECT_KEY_RE, suggestKey } from './lib/projects.mjs';
 import { assignmentText, clip, discussionNoteText, failedNoticeText, followUpNoticeText, NEWS_MESSAGES, nudgeText, panelHeaderText, PREVIEW_CHARS, readResource, recoveryNoteText, reminderText, reportRelayText, retryText, shownNoticeText, stalledNoticeText, threadNewsText } from './lib/cards.mjs';
 import { checkTickets, isEmptyResponse, isTransient, requesterReminders, retryDelay } from './lib/watchdog.mjs';
 import { isLiveSubscriber, isPanelThread, isTopicThread, panelThreadKey, panelTopicOf, parseThreadKey, threadLabel, toThreadKey } from './lib/threads.mjs';
 import { cleanDay, createMemory, dreamBotPrompt, dreamTeamPrompt, isProjectScope, KINDS as MEMORY_KINDS, languageOf, looksSecret, parseJsonReply, reflectionPrompt, searchTickets } from './lib/memory.mjs';
 import { createTopics, rotationReason } from './lib/topics.mjs';
+import { createQACatalog, QA_SKILLS_SOURCE } from './lib/qa-catalog.mjs';
+import { createQALibrary } from './lib/qa-library.mjs';
+import { checkWorkflowReadiness } from './lib/qa-readiness.mjs';
+import { getQAWorkflowPreset, QA_WORKFLOW_PRESETS } from './lib/qa-workflow-presets.mjs';
+import { readProjectText, scanProjectFiles } from './lib/qa-project-files.mjs';
+import { createArtifactIndex } from './lib/qa-artifacts.mjs';
+import { createWorkflowRuns } from './lib/qa-workflow-runs.mjs';
+import { createWorkflowRuntime } from './lib/qa-workflow-runtime.mjs';
 import { createImages, IMAGE_TYPES, idList, imageId, imageNoteText, imageView, MAX_MESSAGE_IMAGES, refsInContent } from './lib/images.mjs';
 import { chatMessageRef, createDiscussions, forkPoint, messageRef, seqByTime } from './lib/discussions.mjs';
 import { API_KINDS, CODEX_ROUTE, PI_SCOPE, ROUTE_PREFIX, codexAuthFile, createCodexSync, detectLogins, discoverModels, endpointView, keyRefFor, profileFor, readCodexAuth, codexCredential } from './lib/models.mjs';
@@ -173,19 +181,20 @@ const OCU_REPO = 'kadaliao/open-computer-use';
 /**
  * Install the latest open-computer-use release: download its macOS tarball,
  * unpack it and run its own install.sh (→ ~/.local/share/ocu, ~/.local/bin/ocu).
+ * @param {{signal?: AbortSignal, fetchImpl?: typeof fetch, runCommand?: (cmd: string, args: string[], options?: object) => Promise<string>, findOcuPath?: () => string}} options
  * @returns {{version: string, path: string, log: string}}
  */
-export async function installOcu({ signal, fetchImpl = fetch } = {}) {
+export async function installOcu({ signal, fetchImpl = fetch, runCommand, findOcuPath = ocuPath } = {}) {
   if (process.platform !== 'darwin') throw new Error('Open Computer Use runs on macOS only');
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { execFile } = await import('node:child_process');
-  const run = (cmd, args, opts = {}) =>
+  const run = runCommand ?? ((cmd, args, opts = {}) =>
     new Promise((resolve, reject) =>
       execFile(cmd, args, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024, ...opts }, (error, stdout, stderr) =>
         error ? reject(new Error(`${cmd} failed: ${String(stderr || error.message).trim().slice(0, 400)}`)) : resolve(String(stdout)),
       ),
-    );
+    ));
   const res = await fetchImpl(`https://api.github.com/repos/${OCU_REPO}/releases/latest`, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'dsh-bots' }, signal });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for the latest release`);
   const release = await res.json();
@@ -203,7 +212,7 @@ export async function installOcu({ signal, fetchImpl = fetch } = {}) {
     const script = join(work, dirName, 'install.sh');
     if (!existsSync(script)) throw new Error('the release has no install.sh');
     const log = await run('/bin/sh', [script], { cwd: join(work, dirName) });
-    const path = ocuPath();
+    const path = findOcuPath();
     if (!path) throw new Error('install.sh finished but ~/.local/share/ocu/ocu is missing');
     return { version: release.tag_name, path, log };
   } finally {
@@ -227,12 +236,13 @@ const service = (ctx, name) => {
 /**
  * @param {object} ctx
  * @param {object} config
- * @param {{loadConnector?: (kind: string) => Promise<object>, typingEveryMs?: number, now?: () => number,
+ * @param {{loadConnector?: (kind: string) => Promise<object>, installOcu?: typeof installOcu, typingEveryMs?: number, now?: () => number,
  *   setTimeout?: Function, clearTimeout?: Function}} [deps] - for tests: a stand-in chat connector; the clock and
  *   the timers the task watchdog (status checks, retries after temporary errors) runs on.
  */
 export function apply(ctx, config, deps = {}) {
   const cfg = config && typeof config === 'object' ? config : {};
+  const installOcuForHost = deps.installOcu ?? installOcu;
   const dir = join(homeDir(), 'cache', 'bots');
   const nowMs = deps.now ?? Date.now;
   const setTimer = deps.setTimeout ?? setTimeout;
@@ -264,6 +274,40 @@ export function apply(ctx, config, deps = {}) {
   const workdir = typeof cfg.workdir === 'string' && cfg.workdir.trim() ? cfg.workdir.trim() : join(homeDir(), 'bots', 'workspace');
   // What work belongs to (Bots 0.12): a request filed under a project is numbered there, and its tasks work in its folder.
   const projects = createProjects(dir, { now: nowMs, home });
+  // QA Skill metadata stays in the user cache and syncs only after an explicit request.
+  const qaCatalog = deps.qaCatalog ?? createQACatalog({ cacheFile: join(dir, 'qa-skills-catalog.json'), now: nowMs, ...(deps.fetch ? { fetchImpl: deps.fetch } : {}) });
+  const qaLibrary = createQALibrary(dir, { now: nowMs, skillExists: (skillId) => qaCatalog.hasSkill(skillId) });
+  const qaRunContexts = new Map();
+  const qaRunContext = (project) => {
+    if (!project?.dir) throw new Error('project has no folder');
+    const key = `${project.id}\0${project.dir}`;
+    if (qaRunContexts.has(key)) return qaRunContexts.get(key);
+    const runs = createWorkflowRuns(project.dir, { now: nowMs });
+    const artifacts = createArtifactIndex(project.dir, { hostCapabilities: deps.qaCapabilities ?? {}, now: nowMs });
+    const runtime = createWorkflowRuntime({
+      runs,
+      tickets,
+      ticketStatus: stageOf,
+      artifactsFor: () => artifacts,
+      now: nowMs,
+      openTicket: async (task) => {
+        const dispatcher = store.primary();
+        const worker = store.get(task.botId);
+        if (!dispatcher || !isRouter(dispatcher)) throw new Error('hire a QA team with a dispatcher before starting this workflow');
+        if (!worker) throw new Error(`assigned QA bot is missing: ${task.botId}`);
+        const sessionId = await ensureSession(dispatcher);
+        return openTicket(dispatcher, worker, task.text, sessionId, {
+          title: task.title,
+          projectId: project.id,
+          relay: true,
+          onCreate: (ticket) => tickets.patch(ticket.id, { qaRun: task.link }),
+        });
+      },
+    });
+    const context = { runs, artifacts, runtime };
+    qaRunContexts.set(key, context);
+    return context;
+  };
   const zone = (() => {
     try {
       return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -272,14 +316,12 @@ export function apply(ctx, config, deps = {}) {
     }
   })();
 
-  // --- seeding: a dispatcher on the very first run ---------------------------------
   /** Bots from an earlier version: this team was there before 0.8 made router mode the default. */
   const hadBots = store.list().length > 0;
-  const seededFile = join(dir, 'seeded');
-  const zh = /^zh/i.test(String(cfg.language ?? '') || Intl.DateTimeFormat().resolvedOptions().locale || process.env.LANG || '');
+  // A dispatcher is created only when a user explicitly hires a team.
   /**
-   * The front desk Bots starts with, and the one hiring a team makes when there is no dispatcher:
-   * an ordinary bot, renamed and re-described in its profile like any other.
+   * The front desk a team hire makes when there is no dispatcher: an ordinary bot,
+   * renamed and re-described in its profile like any other.
    */
   const deskBot = (zh) => ({
     name: 'Atlas',
@@ -291,16 +333,6 @@ export function apply(ctx, config, deps = {}) {
       ? '你沉稳、有条理、说话简洁。你把模糊的需求变成清楚的计划，交给合适的专家 bot，跟进进度，最后用简短的总结向用户汇报。默认用用户使用的语言回答。'
       : 'Calm, organised and brief. You turn vague requests into clear plans, delegate to specialists, follow up, and report back with a short summary. Answer in the language the user writes in.',
   });
-  if (store.list().length === 0 && !existsSync(seededFile)) {
-    try {
-      store.save(deskBot(zh));
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(seededFile, String(Date.now()));
-    } catch (error) {
-      ctx.logger?.warn?.(`bots: could not seed the dispatcher: ${error?.message ?? error}`);
-    }
-  }
-
   // The first run of 0.8 decides once whether the panel tells the user that the dispatcher now routes.
   if (settings.get().routerNotice === null) {
     try {
@@ -2109,6 +2141,16 @@ export function apply(ctx, config, deps = {}) {
     } catch (error) {
       ctx.logger?.debug?.(`bots: a need's status: ${error?.message ?? error}`);
     }
+    if (t?.qaRun?.runId && t.projectId) {
+      const project = projects.get(t.projectId);
+      if (project?.dir) {
+        try {
+          void qaRunContext(project).runtime.onTicketChanged(t).catch((error) => ctx.logger?.warn?.(`bots: QA run ${t.qaRun.runId}: ${error?.message ?? error}`));
+        } catch (error) {
+          ctx.logger?.warn?.(`bots: QA run ${t.qaRun.runId}: ${error?.message ?? error}`);
+        }
+      }
+    }
   });
   /** Needs the dispatcher may add to: open ones, and ones that settled in the last day (a change to a result). */
   function openNeedsOf(bot) {
@@ -2162,7 +2204,7 @@ export function apply(ctx, config, deps = {}) {
       const st = needStatusOf(n).status;
       counts[st === 'failed' ? 'waiting' : st] = (counts[st === 'failed' ? 'waiting' : st] ?? 0) + 1;
     }
-    return { id: p.id, key: p.key, name: p.name, brief: p.brief, dir: p.dir, ...(p.repo ? { repo: p.repo } : {}), next: p.last + 1, counts, createdAt: p.createdAt, updatedAt: p.updatedAt };
+    return { id: p.id, key: p.key, name: p.name, brief: p.brief, dir: p.dir, ...(p.repo ? { repo: p.repo } : {}), language: p.language, defaultOutputFormat: p.defaultOutputFormat, workflowIds: p.workflowIds, roleOverrides: p.roleOverrides, next: p.last + 1, counts, createdAt: p.createdAt, updatedAt: p.updatedAt };
   }
   /** The line a task's first message names its card with (cards.mjs `cardOf`), or ''. */
   const cardLineOf = (t) => {
@@ -3089,7 +3131,7 @@ export function apply(ctx, config, deps = {}) {
     if (isEmptyResponse(error)) return;
     // A model failure is an `LlmError` whose `failure` holds the facts (`status`, `message`, `code`).
     const facts = error?.failure && typeof error.failure === 'object' ? error.failure : error;
-    const reason = String(facts?.message ?? error?.message ?? error?.error?.message ?? (typeof error === 'string' ? error : '') ?? '').trim() || 'the model call failed';
+    const reason = String(facts?.message ?? error?.message ?? error?.error?.message ?? (typeof error === 'string' ? error : '')).trim() || 'the model call failed';
     const delay = isTransient(facts) || isTransient(error) ? retryDelay(t.retries) : undefined;
     if (delay !== undefined) {
       const attempt = (t.retries ?? 0) + 1;
@@ -3235,8 +3277,28 @@ export function apply(ctx, config, deps = {}) {
   for (const id of workingAtStartup) slots.acquire(id);
   /** The startup pass, once: recovery notes, then the queue. Resolves when done (tests wait on it). */
   let startupDone = null;
+  function recoverQARuns() {
+    let rows;
+    try {
+      rows = projects.list();
+    } catch (error) {
+      ctx.logger?.warn?.(`bots: QA run recovery skipped: ${error?.message ?? error}`);
+      return;
+    }
+    for (const project of rows) {
+      if (!project.dir) continue;
+      try {
+        qaRunContext(project).runs.recover();
+      } catch (error) {
+        ctx.logger?.warn?.(`bots: QA run recovery for ${project.key}: ${error?.message ?? error}`);
+      }
+    }
+  }
+  // Recover persisted QA runs before this Host accepts Tickets; active work is blocked, never replayed.
+  recoverQARuns();
   const startup = () => (startupDone ??= recoverTickets()
     .catch((error) => ctx.logger?.warn?.(`bots: task recovery: ${error?.message ?? error}`))
+    .then(() => recoverQARuns())
     .then(() => migrateTeams())
     .catch((error) => ctx.logger?.warn?.(`bots: team migration: ${error?.message ?? error}`))
     .then(() => pump())
@@ -4022,8 +4084,9 @@ export function apply(ctx, config, deps = {}) {
       return entryView(checkEntry(await schedule().edit({ id, action: 'update', patch }, actor)));
     }
     if (!t || !p || !timing) throw new Error('a new task needs a title, a prompt and a timing');
+    const scheduledTasks = schedule();
     const sessionId = await ensureSession(bot);
-    return entryView(await schedule().create({ title: t, prompt: p, timing, target: { kind: 'session', sessionId } }, actor));
+    return entryView(await scheduledTasks.create({ title: t, prompt: p, timing, target: { kind: 'session', sessionId } }, actor));
   }
 
   // --- bot lifecycle helpers -----------------------------------------------------------
@@ -4038,7 +4101,7 @@ export function apply(ctx, config, deps = {}) {
       uninstall(bot.sessionId);
       forgetSession(bot.sessionId);
       try {
-        service(ctx, 'workspaceRegistry')?.archiveSession?.(bot.sessionId);
+        await service(ctx, 'workspaceRegistry')?.archiveSession?.(bot.sessionId);
       } catch {
         // The conversation stays where it is.
       }
@@ -5882,7 +5945,7 @@ export function apply(ctx, config, deps = {}) {
         if (have.has(n)) skills.push({ name: n, source: 'dsh', description: have.get(n) ?? '', enabled: true });
         else skipped.push({ bot: b.handle, kind: 'skill', name: n });
       }
-      for (const spec of b.importSkills ?? []) {
+      for (const spec of b.importSkillsByLanguage?.[zh ? 'zh' : 'en'] ?? b.importSkills ?? []) {
         const key = `${spec.repo}/${spec.path}`;
         try {
           if (!imports.has(key)) imports.set(key, importSkill(spec));
@@ -5976,6 +6039,89 @@ export function apply(ctx, config, deps = {}) {
     return { team: team.id, bots, dispatcherId: desk.id, kickoff: pick(team.kickoff), skipped, moved };
   }
 
+  /** Explicitly turn a saved QA role/workflow blueprint into bots; reading its library never hires them. */
+  async function hireQATeam(blueprintId, lang) {
+    const blueprint = qaLibrary.getTeam(blueprintId);
+    if (!blueprint) throw new Error(`no saved QA team "${blueprintId}"`);
+    const zh = lang === 'zh';
+    const language = zh ? 'zh' : 'en';
+    const pick = (value) => value?.[language] || value?.[zh ? 'en' : 'zh'] || '';
+    const workflow = qaLibrary.getWorkflow(blueprint.workflowId) ?? getQAWorkflowPreset(blueprint.workflowId);
+    const roles = blueprint.roleIds.map((id) => qaLibrary.getRole(id));
+    const catalog = qaCatalog.all();
+    const prepared = new Map();
+    const imported = [];
+    const warnings = [];
+    try {
+      for (const role of roles) {
+        const skills = [];
+        for (const skillId of role.skillIds) {
+          const variants = catalog.filter((entry) => entry.skillId === skillId);
+          const variant = variants.find((entry) => entry.language === language) ?? variants[0] ?? null;
+          const selectedLanguage = variant?.language ?? language;
+          const path = variant?.path ?? `skills/${selectedLanguage}/${skillId}`;
+          const cacheKey = `${QA_SKILLS_SOURCE.ref}:${path}`;
+          if (variant && selectedLanguage !== language) warnings.push({ kind: 'language-fallback', roleId: role.id, skillId, requested: language, used: selectedLanguage });
+          if (!prepared.has(cacheKey)) {
+            const skill = await importSkill({ repo: `${QA_SKILLS_SOURCE.owner}/${QA_SKILLS_SOURCE.repo}`, ref: QA_SKILLS_SOURCE.ref, path });
+            prepared.set(cacheKey, skill);
+            imported.push(skill);
+          }
+          skills.push(prepared.get(cacheKey));
+        }
+        prepared.set(`role:${role.id}`, skills);
+      }
+    } catch (error) {
+      dropSkillDirs(imported);
+      throw new Error(`QA team Skills could not be prepared; no bots were created: ${error?.message ?? String(error)}`, { cause: error });
+    }
+
+    let team = blueprint.hostTeamId ? teamsHere().find((item) => item.id === blueprint.hostTeamId) : null;
+    if (!team) {
+      team = createTeam({ name: pick(blueprint.name), tagline: pick(blueprint.description), color: '#7c5cff' });
+      qaLibrary.saveTeam({ ...blueprint, hostTeamId: team.id });
+    }
+    const hadDispatcher = Boolean(store.primary());
+    const dispatcher = store.primary() ?? store.save(deskBot(zh), { createdBy: 'user' });
+    const leadRole = roles.find((role) => role.id === 'qa-lead') ?? roles[0];
+    const pluginDeny = ABILITIES.find((ability) => ability.id === 'plugins')?.tools ?? [];
+    const bots = [];
+    for (const role of roles) {
+      const name = pick(role.name) || role.id;
+      const description = pick(role.description) || (zh ? `${name}，负责 QA 工作。` : `${name}, responsible for QA work.`);
+      const skills = prepared.get(`role:${role.id}`).map((skill) => ({ ...skill, enabled: true }));
+      const existing = store.list().find((bot) => bot.team === team.id && bot.roleId === role.id);
+      const baseHandle = slugify(`${role.id}-${team.id}`).slice(0, 27).replace(/-+$/, '');
+      let handle = `${baseHandle}-${randomUUID().slice(0, 4)}`;
+      for (let suffix = 2; !existing && store.find(handle); suffix += 1) handle = `${baseHandle}-${suffix}`;
+      const bot = store.save({
+        ...(existing ? { id: existing.id, skills: [...existing.skills.filter((skill) => !skills.some((current) => current.name === skill.name)), ...skills] } : { skills }),
+        name,
+        handle: existing?.handle ?? handle,
+        bio: description,
+        persona: zh
+          ? `你是${name}。${description}\n\n使用已分配给你的 QA Skills 完成岗位工作。先检查输入资料和项目上下文，明确区分事实、假设、缺口与证据。只提交与你负责阶段相关的候选结果，不声称未执行的测试已经通过。按照「${pick(workflow.name)}」流程协作；最终验收由用户决定。`
+          : `You are ${name}. ${description}\n\nUse your assigned QA Skills for this role. Inspect the supplied materials and project context, separating facts, assumptions, gaps and evidence. Produce candidate outputs for your assigned stage and never claim that unrun tests passed. Work within the “${pick(workflow.name)}” workflow; the user decides final acceptance.`,
+        avatar: { kind: 'initials', text: initialsOf(role.name.en), color: team.color || '#7c5cff' },
+        tools: { deny: pluginDeny },
+        team: team.id,
+        roleId: role.id,
+        ...(role.id === leadRole.id ? { lead: true } : {}),
+      }, { createdBy: 'user' });
+      bots.push(bot);
+    }
+    return {
+      ok: true,
+      team: team.id,
+      teamName: pick(blueprint.name),
+      workflowId: workflow.id,
+      dispatcherId: dispatcher.id,
+      bots: [ ...(hadDispatcher ? [] : [dispatcher]), ...bots ].map(publicBot),
+      roleAssignments: bots.map((bot) => ({ roleId: bot.roleId, botId: bot.id, handle: bot.handle })),
+      warnings,
+    };
+  }
+
   /**
    * Teams hired before their template had a lead of its own (0.16, `ADDED_LEADS`): the team is hired,
    * none of its bots leads it, its lead's handle is not among them, and the offer was not turned down.
@@ -6013,10 +6159,20 @@ export function apply(ctx, config, deps = {}) {
     'projects/save': {
       post: (body) => {
         const input = body?.project && typeof body.project === 'object' ? body.project : {};
-        const fields = Object.fromEntries(['name', 'key', 'brief', 'dir', 'repo'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]]));
+        const fields = Object.fromEntries(['name', 'key', 'brief', 'dir', 'repo', 'language', 'defaultOutputFormat', 'workflowIds', 'roleOverrides'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]]));
         // Prompts read the projects as they are assembled: the dispatcher and the project's tasks see the change at their next step.
         const p = input.id ? projects.update(input.id, fields) : projects.create(fields);
         return { ok: true, project: projectView(p) };
+      },
+    },
+    'projects/default-dir': {
+      post: (body) => {
+        const name = String(body?.name ?? '').trim();
+        if (!name) return { ok: true, dir: '', key: '' };
+        const typedKey = cleanKey(body?.key);
+        const key = typedKey || suggestKey(name, projects.list().map((project) => project.key));
+        if (!PROJECT_KEY_RE.test(key)) throw new Error('a valid project key is required to suggest its folder');
+        return { ok: true, key, dir: projectDefaultDir(home, key) };
       },
     },
     'projects/delete': {
@@ -6069,6 +6225,146 @@ export function apply(ctx, config, deps = {}) {
       },
     },
     'skills/library': { get: async () => ({ skills: await dshSkills(), sources: SKILL_SOURCES }) },
+    'qa/catalog': {
+      get: (url) => qaCatalog.list({
+        query: url.searchParams.get('q') ?? '',
+        lang: url.searchParams.get('lang') ?? 'all',
+        cursor: url.searchParams.get('cursor') ?? '',
+        limit: Number(url.searchParams.get('limit')) || 60,
+      }),
+      post: (body) => qaCatalog.sync({ sourceRef: body?.sourceRef, signal: AbortSignal.timeout(180_000) }),
+    },
+    'qa/library': {
+      get: () => ({
+        roles: qaLibrary.listRoles(),
+        rolePresets: qaLibrary.listRolePresets(),
+        workflows: qaLibrary.listWorkflows(),
+        teams: qaLibrary.listTeams(),
+        workflowPresets: QA_WORKFLOW_PRESETS.map((preset) => getQAWorkflowPreset(preset.id)),
+      }),
+      post: (body) => {
+        const action = String(body?.action ?? '');
+        if (action === 'save-role') return { ok: true, role: qaLibrary.saveRole(body.role ?? {}) };
+        if (action === 'save-workflow') return { ok: true, workflow: qaLibrary.saveWorkflow(body.workflow ?? {}) };
+        if (action === 'save-team') return { ok: true, team: qaLibrary.saveTeam(body.team ?? {}) };
+        if (action === 'clone-preset') return { ok: true, workflow: qaLibrary.clonePreset(String(body.presetId ?? '')) };
+        if (action === 'delete-workflow') return { ok: true, deleted: qaLibrary.deleteWorkflow(String(body.id ?? '')) };
+        return { ok: false, reason: 'choose save-role, save-workflow, save-team, clone-preset or delete-workflow' };
+      },
+    },
+    'qa/teams/hire': { post: (body) => hireQATeam(String(body?.id ?? ''), body?.lang === 'zh' ? 'zh' : 'en') },
+    'qa/readiness': {
+      post: (body) => {
+        const workflowId = String(body?.workflowId ?? '');
+        const workflow = qaLibrary.getWorkflow(workflowId) ?? getQAWorkflowPreset(workflowId);
+        return checkWorkflowReadiness({
+          workflow,
+          userRoles: qaLibrary.listRoles(),
+          projectRoleOverrides: body?.projectRoleOverrides ?? {},
+          bots: store.list(),
+          catalog: qaCatalog.all(),
+          hostCapabilities: deps.qaCapabilities ?? {},
+          lang: body?.lang === 'en' ? 'en' : 'zh',
+          outputFormat: body?.outputFormat ?? '',
+        });
+      },
+    },
+    'qa/runs': {
+      get: (url) => {
+        const project = projects.get(url.searchParams.get('project') ?? '');
+        if (!project) throw new Error('choose a project to read QA runs');
+        const context = qaRunContext(project);
+        const runs = context.runtime.list().map((run) => ({
+          ...run,
+          artifacts: context.artifacts.list(run.runId),
+        }));
+        return { ok: true, project: { id: project.id, key: project.key }, runs };
+      },
+      post: async (body) => {
+        const action = String(body?.action ?? '');
+        if (action === 'review') {
+          const project = projects.get(String(body?.projectId ?? ''));
+          if (!project) throw new Error('no such project');
+          const runtime = qaRunContext(project).runtime;
+          const run = runtime.get(String(body?.runId ?? ''));
+          if (!run || run.project.id !== project.id) throw new Error('no such run for this project');
+          const reviewed = await runtime.decideReview({
+            runId: run.runId,
+            stageId: body?.stageId,
+            decision: body?.decision,
+            actor: 'user',
+            comment: String(body?.comment ?? ''),
+            targets: body?.targets,
+          });
+          return { ok: true, run: reviewed };
+        }
+        if (action !== 'start') return { ok: false, reason: 'choose start or review' };
+        const project = projects.get(String(body?.projectId ?? ''));
+        if (!project) throw new Error('no such project');
+        if (!project.dir) return { ok: false, ready: false, missing: [{ kind: 'project-folder', reason: 'project has no folder' }], warnings: [] };
+        const workflowId = String(body?.workflowId ?? '');
+        const workflow = qaLibrary.getWorkflow(workflowId) ?? getQAWorkflowPreset(workflowId);
+        const language = project.language === 'en' ? 'en' : 'zh';
+        const outputFormat = ['markdown', 'csv', 'xlsx'].includes(body?.outputFormat) ? body.outputFormat : project.defaultOutputFormat;
+        const readiness = checkWorkflowReadiness({
+          workflow,
+          userRoles: qaLibrary.listRoles(),
+          projectRoleOverrides: project.roleOverrides,
+          bots: store.list(),
+          catalog: qaCatalog.all(),
+          hostCapabilities: deps.qaCapabilities ?? {},
+          lang: language,
+          outputFormat,
+        });
+        if (!readiness.ready) return { ok: false, ...readiness };
+        const scan = await scanProjectFiles(project.dir);
+        const read = await readProjectText(project.dir, scan.readable.map((file) => file.path));
+        const inputFiles = [
+          ...read.files.map(({ text: _text, ...file }) => ({ ...file, readable: true })),
+          ...scan.delegated.map((file) => ({ ...file, readable: false })),
+        ];
+        const roleIds = [...new Set(workflow.stages.flatMap((stage) => stage.roleIds ?? []))];
+        const roles = roleIds.flatMap((roleId) => {
+          const override = project.roleOverrides?.[roleId];
+          const definition = (override?.role ?? override) || qaLibrary.getRole(roleId);
+          const resolved = readiness.resolvedRoles[roleId];
+          return definition ? [{ ...definition, botId: resolved?.bot?.id ?? definition.botId ?? null }] : [];
+        });
+        const skills = [...new Map(roles.flatMap((role) => (readiness.resolvedRoles[role.id]?.skills ?? [])
+          .filter((skill) => skill.installed)
+          .map((skill) => [skill.skillId, { ...skill, repo: QA_SKILLS_SOURCE.repo, sourceRef: QA_SKILLS_SOURCE.ref }]))).values()];
+        const run = await qaRunContext(project).runtime.start({
+          runId: randomUUID(),
+          project: { id: project.id, key: project.key, name: project.name, brief: project.brief, dir: project.dir },
+          workflow,
+          roles,
+          skills,
+          inputFiles,
+          inputScan: { skipped: [...scan.skipped, ...read.skipped], fileCount: inputFiles.length },
+          language,
+          outputFormat,
+          autoFlow: body?.autoFlow !== false,
+          hostCapabilities: deps.qaCapabilities ?? {},
+          modelProvider: String(deps.qaCapabilities?.modelProvider ?? ''),
+        });
+        return { ok: true, ready: true, warnings: readiness.warnings, run };
+      },
+    },
+    'qa/project-files': {
+      get: async (url) => {
+        const project = projects.get(url.searchParams.get('project') ?? '');
+        if (!project) throw new Error('no such project');
+        if (!project.dir) return { ok: false, reason: 'project has no folder' };
+        return { ok: true, project: { id: project.id, key: project.key }, ...(await scanProjectFiles(project.dir)) };
+      },
+      post: async (body) => {
+        if (body?.action !== 'read') return { ok: false, reason: 'choose read to load selected project text' };
+        const project = projects.get(String(body?.projectId ?? ''));
+        if (!project) throw new Error('no such project');
+        if (!project.dir) return { ok: false, reason: 'project has no folder' };
+        return { ok: true, project: { id: project.id, key: project.key }, ...(await readProjectText(project.dir, body.paths)) };
+      },
+    },
     'skills/github': {
       post: async (body) => {
         const loc = parseGithub(String(body.repo ?? body.url ?? ''));
@@ -6258,7 +6554,7 @@ export function apply(ctx, config, deps = {}) {
         if (ocuInstalling) return { ok: false, reason: 'an install is already running' };
         ocuInstalling = true;
         try {
-          const result = await installOcu({ signal: AbortSignal.timeout(300_000) });
+          const result = await installOcuForHost({ signal: AbortSignal.timeout(300_000) });
           // Bots already running with the app retry it now instead of at their next start.
           const live = agents();
           for (const bot of store.list()) {

@@ -1,12 +1,45 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { mkdtempSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { Writable } from 'node:stream';
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'bots-home-'));
-const { apply, mcpConfigOf, templates } = await import('../index.js');
+const { apply, installOcu, mcpConfigOf, templates } = await import('../index.js');
 const { timingFrom, personaText, describeTiming } = await import('../lib/prompt.mjs');
+
+test('Host module initialization survives unavailable argv and package metadata', async () => {
+  const argv = process.argv;
+  const readFileSync = fs.readFileSync;
+  let plugin;
+  try {
+    fs.readFileSync = (path, ...args) => {
+      if (String(path).endsWith('/package.json')) throw new Error('package metadata unavailable');
+      return readFileSync(path, ...args);
+    };
+    syncBuiltinESMExports();
+    process.argv = null;
+    plugin = await import(`../index.js?module-fallback=${Date.now()}`);
+  } finally {
+    process.argv = argv;
+    fs.readFileSync = readFileSync;
+    syncBuiltinESMExports();
+  }
+
+  const fresh = fakeHarness();
+  try {
+    const host = plugin.apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 60_000 });
+    assert.equal(typeof plugin.apply, 'function');
+    assert.equal(host.state().botsVersion, '', 'the plugin keeps running without package version metadata');
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+  }
+});
 
 /** A Harness stand-in: tools, events, agents, sessions, schedule, prompt sections. */
 function fakeHarness() {
@@ -15,6 +48,14 @@ function fakeHarness() {
   const agentsById = new Map();
   const tasks = [];
   const effects = [];
+  const scheduleFields = (timing) => ({
+    kind: timing.kind,
+    ...(timing.at ? { scheduledAt: timing.at } : {}),
+    ...(timing.every_seconds !== undefined ? { everySeconds: timing.every_seconds } : {}),
+    ...(timing.daily ? { time: `${timing.daily.time}.000`, timeZone: timing.daily.time_zone } : {}),
+    ...(timing.weekly ? { time: `${timing.weekly.time}.000`, timeZone: timing.weekly.time_zone, weekdays: timing.weekly.weekdays } : {}),
+    ...(timing.cron ? { expression: timing.cron.expression, timeZone: timing.cron.time_zone } : {}),
+  });
   const makeAgent = (sessionId) => {
     const sections = new Map();
     const restricts = [];
@@ -67,7 +108,7 @@ function fakeHarness() {
     },
     schedule: {
       async create(req) {
-        const e = { id: `schedule-${(tasks.seq = (tasks.seq ?? 0) + 1)}`, title: req.title, prompt: req.prompt, kind: req.timing.kind, scheduledAt: '2099-01-01T01:00:00.000Z', status: 'active', target: req.target, ...(req.timing.daily ? { time: `${req.timing.daily.time}.000`, timeZone: req.timing.daily.time_zone } : {}) };
+        const e = { id: `schedule-${(tasks.seq = (tasks.seq ?? 0) + 1)}`, title: req.title, prompt: req.prompt, scheduledAt: '2099-01-01T01:00:00.000Z', status: 'active', target: req.target, ...scheduleFields(req.timing) };
         tasks.push(e);
         return e;
       },
@@ -79,10 +120,13 @@ function fakeHarness() {
         if (!e) return { id, code: 'schedule_not_found' };
         if (action === 'delete') return tasks.splice(tasks.indexOf(e), 1) && { id, deleted: true };
         if (patch.active !== undefined) e.status = patch.active ? 'active' : 'paused';
+        if (patch.title !== undefined) e.title = patch.title;
+        if (patch.prompt !== undefined) e.prompt = patch.prompt;
+        if (patch.timing !== undefined) Object.assign(e, scheduleFields(patch.timing));
         return e;
       },
-      async run() {
-        return {};
+      async run({ id }) {
+        return tasks.find((task) => task.id === id) ?? { id, code: 'schedule_not_found' };
       },
     },
   };
@@ -106,19 +150,1391 @@ function fakeHarness() {
   return { ctx, tools, agentsById, tasks, listeners, effects, tools_call, emit: (n, ...a) => (listeners[n] ?? []).forEach((fn) => fn(...a)) };
 }
 
+test('Host refuses to start over an unreadable ticket store and logs the startup failure', () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-ticket-store-read-failure-'));
+  process.env.DSH_HOME = profile;
+  mkdirSync(join(profile, 'cache', 'bots', 'tickets.json'), { recursive: true });
+  const fresh = fakeHarness();
+  const errors = [];
+  fresh.ctx.logger.error = (line) => errors.push(line);
+  try {
+    assert.throws(() => apply(fresh.ctx, {}, { prices: false, sweep: false }), /EISDIR|illegal operation on a directory/);
+    assert.match(errors[0], /bots: not starting:/);
+  } finally {
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('Host stays available when timezone detection fails or the first settings write cannot persist', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const oldDateTimeFormat = Intl.DateTimeFormat;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-startup-fallbacks-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  try {
+    Intl.DateTimeFormat = function DateTimeFormatUnavailable() { throw new Error('timezone data unavailable'); };
+    const timezoneHost = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    assert.equal((await timezoneHost.routes.catalog.get()).zone, 'UTC');
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+
+    Intl.DateTimeFormat = oldDateTimeFormat;
+    rmSync(join(profile, 'cache', 'bots', 'settings.json'));
+    const settingsDirectory = join(profile, 'cache', 'bots', 'settings.json');
+    mkdirSync(settingsDirectory, { recursive: true });
+    const writeFailureHost = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    assert.equal(writeFailureHost.settings.get().routerNotice, 'dismissed');
+    assert.deepEqual(readdirSync(settingsDirectory), [], 'the failed replace leaves the unreadable settings path intact');
+  } finally {
+    Intl.DateTimeFormat = oldDateTimeFormat;
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('a bot persona stays readable when the projects file cannot be read', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-projects-persona-failure-'));
+  process.env.DSH_HOME = profile;
+  mkdirSync(join(profile, 'cache', 'bots', 'projects.json'), { recursive: true });
+  const fresh = fakeHarness();
+  const warnings = [];
+  fresh.ctx.logger.warn = (line) => warnings.push(line);
+  try {
+    const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    const bot = host.store.save({ name: 'Project Probe', handle: 'project-probe' });
+    const { sessionId } = await host.routes.open.post({ id: bot.id });
+    const persona = fresh.agentsById.get(sessionId).sections.get('bots:persona');
+    const text = persona.text();
+    assert.match(text, /You are Project Probe \(@project-probe\)/);
+    assert.ok(warnings.some((line) => /bots: projects: cannot read/.test(line)));
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('a ticket memory prompt falls back to bot memory when its project cannot be read', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-ticket-memory-project-failure-'));
+  process.env.DSH_HOME = profile;
+  mkdirSync(join(profile, 'cache', 'bots', 'projects.json'), { recursive: true });
+  const fresh = fakeHarness();
+  try {
+    const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    const bot = host.store.save({ name: 'Project Memory Probe', handle: 'project-memory-probe' });
+    const ticket = host.tickets.create({ text: 'Review the QA scope', botId: bot.id, projectId: 'pj12345678' });
+    const started = host.tickets.start(ticket.id);
+    const { sessionId } = await fresh.ctx.get('sessionController').create({ sessionId: started.sessionId });
+    const sections = fresh.agentsById.get(sessionId).sections;
+    assert.ok(sections.has('bots:persona'));
+    assert.equal(sections.get('bots:memory').text(), '');
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('a message remains delivered when the Host session flush fails', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-session-flush-failure-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const get = fresh.ctx.get;
+  fresh.ctx.get = (name) => name === 'sessions' ? { async flush() { throw new Error('session store unavailable'); } } : get(name);
+  try {
+    const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    const bot = host.store.save({ name: 'Flush Probe', handle: 'flush-probe' });
+    const sessionId = await host.userSend(bot, 'Keep going with the review.');
+    assert.equal(fresh.agentsById.get(sessionId).inbox.length, 1);
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('disposed agents are removed from the live scope map using either session id shape', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-agent-dispose-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  try {
+    const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    const bot = host.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' });
+    const { sessionId } = await host.routes.open.post({ id: bot.id });
+    const agent = fresh.agentsById.get(sessionId);
+    assert.equal(host.installed.get(sessionId).agent, agent);
+    fresh.emit('agent/disposed', { agent: { id: sessionId } });
+    assert.equal(host.installed.get(sessionId).agent, agent, 'an unrelated object with the same id does not dispose this scope');
+    fresh.emit('agent/disposed', {});
+    assert.equal(host.installed.get(sessionId).agent, agent, 'an event without an id is ignored');
+    const session = agent.session;
+    agent.session = undefined;
+    fresh.emit('agent/disposed', { agent });
+    assert.equal(host.installed.has(sessionId), false, 'the Agent id is used when its Session object is already gone');
+    agent.session = session;
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('ticket job events refresh task activity and release their subscription', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-jobs-events-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  let onJob;
+  let unsubscribed = 0;
+  const jobEffects = [];
+  const jobs = { events: { subscribe(filter, listener) {
+    assert.deepEqual(filter, { owners: 'all' });
+    onJob = listener;
+    return () => { unsubscribed += 1; };
+  } } };
+  const originalInject = fresh.ctx.inject;
+  fresh.ctx.inject = (names, callback) => names.includes('jobs')
+    ? callback({ jobs, effect(fn) { jobEffects.push(fn()); } })
+    : originalInject(names, callback);
+  try {
+    const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    const atlas = host.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' });
+    host.store.save({ name: 'Forge', handle: 'forge' });
+    const { sessionId } = await host.routes.open.post({ id: atlas.id });
+    const result = await fresh.tools_call('bot_send_message', { to: '@forge', text: 'Check the release build.' }, sessionId);
+    assert.ok(result.ticket?.id, JSON.stringify(result));
+    const { ticket } = result;
+    const owner = ticket.sessionId ?? `ticket-${ticket.id}`;
+    const read = () => host.tickets.get(ticket.id).lastEventAt;
+    const initial = read();
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    onJob({ job: { owner }, type: 'registered' });
+    const registered = read();
+    assert.ok(registered > initial);
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    onJob({ owner, type: 'settled' });
+    const settled = read();
+    assert.ok(settled > registered);
+    onJob({ type: 'registered' });
+    onJob({ owner, type: 'running' });
+    assert.equal(read(), settled, 'missing owners and unrelated event types do not touch a ticket');
+
+    for (const dispose of [...jobEffects, ...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    assert.equal(unsubscribed, 1);
+  } finally {
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('ticket job subscription handles missing cleanup and falls back to Host effects', () => {
+  for (const { name, returnsCleanup, scopeEffect } of [
+    { name: 'missing cleanup', returnsCleanup: false, scopeEffect: true },
+    { name: 'host cleanup', returnsCleanup: true, scopeEffect: false },
+  ]) {
+    const fresh = fakeHarness();
+    let unsubscribed = 0;
+    const jobs = { events: { subscribe(_filter, _listener) { return returnsCleanup ? () => { unsubscribed += 1; } : undefined; } } };
+    const originalInject = fresh.ctx.inject;
+    fresh.ctx.inject = (names, callback) => {
+      if (!names.includes('jobs')) return originalInject(names, callback);
+      const scope = { jobs };
+      if (scopeEffect) scope.effect = (fn) => { fresh.effects.push(fn()); };
+      callback(scope);
+    };
+    apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    assert.equal(unsubscribed, returnsCleanup ? 1 : 0, name);
+  }
+});
+
 const h = fakeHarness();
 const api = apply(h.ctx, {});
 const call = (name, args, sessionId) => h.tools.get(name).execute(args, sessionId ? { agent: { session: { id: sessionId } } } : {});
 
-test('first run seeds a dispatcher', () => {
+function withMountedWebServer({ inject = true, available = true } = {}) {
+  const host = fakeHarness();
+  const registrations = [];
+  const webServer = {
+    register(route) {
+      registrations.push(route);
+      return () => {
+        const index = registrations.indexOf(route);
+        if (index >= 0) registrations.splice(index, 1);
+      };
+    },
+  };
+  const ctx = { ...host.ctx };
+  if (inject) {
+    ctx.inject = (names, callback) => {
+      if (names.includes('webServer')) {
+        return callback({ ...host.ctx, ...(available ? { webServer } : {}), agents: host.ctx.get('agents'), on: host.ctx.on, effect: host.ctx.effect });
+      }
+      return host.ctx.inject(names, callback);
+    };
+  } else {
+    delete ctx.inject;
+    if (available) ctx.webServer = webServer;
+  }
+  const mountedApi = apply(ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  let disposed = false;
+  return {
+    ...host,
+    api: mountedApi,
+    registrations,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const cleanup of [...host.effects].reverse()) if (typeof cleanup === 'function') cleanup();
+    },
+  };
+}
+
+function invokeMountedRoute(route, { method = 'GET', url = route.path, body, contentType = 'application/json' } = {}) {
+  const req = new EventEmitter();
+  req.method = method;
+  req.url = url;
+  req.headers = contentType ? { 'content-type': contentType } : {};
+  let resolve;
+  const completed = new Promise((done) => { resolve = done; });
+  const res = {
+    statusCode: 200,
+    headers: {},
+    setHeader(name, value) { this.headers[name.toLowerCase()] = value; },
+    end(value = '') {
+      resolve({ statusCode: this.statusCode, headers: this.headers, body: Buffer.isBuffer(value) ? value.toString() : String(value) });
+    },
+  };
+  route.handler(req, res);
+  if (method === 'POST') {
+    if (body !== undefined) req.emit('data', Buffer.from(body));
+    req.emit('end');
+  }
+  return completed;
+}
+
+function invokeMountedStreamRoute(route, { method = 'GET', url = route.path } = {}) {
+  const req = new EventEmitter();
+  req.method = method;
+  req.url = url;
+  req.headers = {};
+  const chunks = [];
+  let resolve;
+  const completed = new Promise((done) => { resolve = done; });
+  const res = new Writable({ write(chunk, _encoding, callback) { chunks.push(Buffer.from(chunk)); callback(); } });
+  res.statusCode = 200;
+  res.headers = {};
+  res.setHeader = (name, value) => { res.headers[name.toLowerCase()] = value; };
+  res.on('finish', () => resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+  route.handler(req, res);
+  return completed;
+}
+
+test('mounted QA routes serve JSON and unregister on Host cleanup', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-mounted-host-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const route = mounted.registrations.find((entry) => entry.kind === 'exact' && entry.path.endsWith('/qa/library'));
+    assert.ok(route);
+    const response = await invokeMountedRoute(route);
+    assert.equal(response.statusCode, 200);
+    assert.match(response.headers['content-type'], /^application\/json/);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(Array.isArray(JSON.parse(response.body).rolePresets), true);
+    assert.ok(mounted.registrations.length > 0);
+    mounted.dispose();
+    assert.equal(mounted.registrations.length, 0);
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('Host mounts no HTTP routes when the optional web server service is absent', () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-mounted-host-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer({ available: false });
+  try {
+    assert.equal(mounted.registrations.length, 0);
+    assert.ok(mounted.tools.has('bot_list'), 'non-HTTP bot tools remain available');
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('mounted avatar and logo routes validate paths, serve bytes, and support HEAD', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-mounted-assets-'));
+  const avatarDir = join(profile, 'cache', 'bots', 'avatars');
+  mkdirSync(avatarDir, { recursive: true });
+  writeFileSync(join(avatarDir, 'bot-asset'), Buffer.from([1, 2, 3, 4]));
+  writeFileSync(join(avatarDir, 'bot-asset.type'), ' image/jpeg \n');
+  writeFileSync(join(avatarDir, 'bot-long'), Buffer.from([5, 6]));
+  writeFileSync(join(avatarDir, 'bot-long.type'), 'x'.repeat(100));
+  writeFileSync(join(avatarDir, 'bot-notype'), Buffer.from([7, 8]));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const avatar = mounted.registrations.find((entry) => entry.kind === 'prefix' && entry.path.endsWith('/avatar'));
+    const getAvatar = await invokeMountedStreamRoute(avatar, { url: `${avatar.path}/bot-asset` });
+    assert.equal(getAvatar.statusCode, 200);
+    assert.equal(getAvatar.headers['content-type'], 'image/jpeg');
+    assert.deepEqual(getAvatar.body, Buffer.from([1, 2, 3, 4]));
+
+    const headAvatar = await invokeMountedStreamRoute(avatar, { method: 'HEAD', url: `${avatar.path}/bot-long` });
+    assert.equal(headAvatar.headers['content-type'], 'image/png');
+    assert.equal(headAvatar.body.length, 0);
+    const missingAvatar = await invokeMountedStreamRoute(avatar, { url: `${avatar.path}/invalid` });
+    assert.equal(missingAvatar.statusCode, 404);
+    const avatarWithoutType = await invokeMountedStreamRoute(avatar, { url: `${avatar.path}/bot-notype` });
+    assert.equal(avatarWithoutType.statusCode, 200);
+    assert.equal(avatarWithoutType.headers['content-type'], 'image/png');
+
+    const logo = mounted.registrations.find((entry) => entry.kind === 'prefix' && entry.path.endsWith('/logo'));
+    const getLogo = await invokeMountedStreamRoute(logo, { url: `${logo.path}/tavily.png` });
+    assert.equal(getLogo.statusCode, 200);
+    assert.equal(getLogo.headers['content-type'], 'image/png');
+    assert.ok(getLogo.body.length > 0);
+    const missingLogo = await invokeMountedStreamRoute(logo, { url: `${logo.path}/not-a-logo.png` });
+    assert.equal(missingLogo.statusCode, 404);
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('mounted POST routes reject invalid requests and safely serialize async errors', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-mounted-host-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer();
+  try {
+    const route = (suffix) => mounted.registrations.find((entry) => entry.path.endsWith(suffix));
+    const readiness = route('/qa/readiness');
+    assert.equal((await invokeMountedRoute(readiness)).statusCode, 405);
+    const library = route('/qa/library');
+    assert.equal((await invokeMountedRoute(library, { method: 'POST', contentType: 'text/plain', body: '{}' })).statusCode, 415);
+
+    const invalid = await invokeMountedRoute(library, { method: 'POST', body: '{' });
+    assert.deepEqual(JSON.parse(invalid.body), { ok: false, reason: 'bad-request' });
+
+    const oversized = await invokeMountedRoute(library, { method: 'POST', body: 'x'.repeat(5 * 1024 * 1024) });
+    assert.deepEqual(JSON.parse(oversized.body), { ok: false, reason: 'request too large' });
+
+    const hire = await invokeMountedRoute(route('/qa/teams/hire'), { method: 'POST', body: JSON.stringify({ id: 'missing' }) });
+    assert.deepEqual(JSON.parse(hire.body), { ok: false, reason: 'no saved QA team "missing"' });
+
+    const needsRoute = mounted.registrations.find((entry) => entry.kind === 'prefix' && entry.path.endsWith('/needs'));
+    const needs = await invokeMountedRoute(needsRoute, { url: `${needsRoute.path}/missing` });
+    assert.equal(JSON.parse(needs.body).ok, false);
+    assert.match(JSON.parse(needs.body).reason, /no/);
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('Host registers the Bots command and rejects unsupported parameter and HTTP route methods', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-route-methods-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer();
+  const commands = [];
+  const commandHost = fakeHarness();
+  const commandGet = commandHost.ctx.get;
+  commandHost.ctx.get = (name) => name === 'commands'
+    ? { register(command) { commands.push(command); return () => {}; } }
+    : commandGet(name);
+  const commandApi = apply(commandHost.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    assert.equal(commands[0].name, 'bots');
+    assert.deepEqual(commands[0].handler(), { kind: 'success', text: '0 bot(s). Open the Bots panel from the sidebar.' });
+    const registration = mounted.registrations.find((entry) => entry.kind === 'exact' && entry.path.endsWith('/apps/external'));
+    assert.ok(registration);
+    const exactUnsupported = await invokeMountedRoute(registration, { method: 'PUT' });
+    assert.equal(exactUnsupported.statusCode, 405);
+
+    const needsRoute = mounted.registrations.find((entry) => entry.kind === 'prefix' && entry.path.endsWith('/needs'));
+    const prefixUnsupported = await invokeMountedRoute(needsRoute, { method: 'PUT', url: `${needsRoute.path}/create` });
+    assert.equal(prefixUnsupported.statusCode, 405);
+
+    const created = await invokeMountedRoute(needsRoute, { method: 'POST', url: `${needsRoute.path}/create`, body: JSON.stringify({ title: 'Route-created card', start: false }) });
+    const card = JSON.parse(created.body);
+    assert.equal(created.statusCode, 200);
+    assert.equal(card.title, 'Route-created card');
+    await assert.rejects(mounted.api.request('POST', `/needs/${card.id}/unknown`, {}), /no such route/);
+    await assert.rejects(mounted.api.request('PATCH', `/needs/${card.id}`), /no such route/);
+  } finally {
+    for (const cleanup of [...commandHost.effects].reverse()) if (typeof cleanup === 'function') cleanup();
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('direct Host routes handle missing resources and validate skill and model actions', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-direct-routes-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const { routes, store } = mounted.api;
+    const absent = { id: 'missing' };
+    const skillLibrary = await routes['skills/library'].get();
+    assert.deepEqual(skillLibrary.skills, []);
+    assert.ok(Array.isArray(skillLibrary.sources));
+    assert.deepEqual(await routes.unfurl.get(new URL('http://localhost/?url=not-a-url')), { ok: false, url: 'not-a-url', reason: 'not a URL' });
+    assert.deepEqual(await routes['skills/github'].post({ repo: 'not a GitHub repo' }), {
+      ok: false,
+      reason: 'give owner/repo, owner/repo/path or a github.com URL',
+    });
+    assert.deepEqual(await routes['skills/write'].post({ botId: 'missing', text: 'Draft a skill' }), { ok: false, reason: 'no such bot' });
+    const bot = store.save({ name: 'Route probe', handle: 'route-probe' });
+    assert.throws(() => routes['projects/save'].post({}), /a project needs a name/);
+    const folderSuggestion = routes['projects/default-dir'].post({ name: 'Suggested route project', key: 'SUG' });
+    assert.equal(folderSuggestion.key, 'SUG');
+    assert.ok(folderSuggestion.dir.endsWith('Documents/DSH-QA-Team/SUG'));
+    const project = routes['projects/save'].post({ project: { name: 'Route project', dir: tmpdir(), language: 'en', defaultOutputFormat: 'csv', workflowIds: ['qa-standard'], roleOverrides: { analyst: { name: 'Local copy' } } } }).project;
+    assert.deepEqual([project.language, project.defaultOutputFormat, project.workflowIds, project.roleOverrides], ['en', 'csv', ['qa-standard'], { analyst: { name: 'Local copy' } }]);
+    assert.equal(routes['projects/save'].post({ project: { id: project.id, name: 'Renamed route project' } }).project.name, 'Renamed route project');
+    assert.throws(() => routes['projects/delete'].post({ id: 'missing' }), /no such project/);
+    assert.equal(routes['projects/delete'].post({ id: project.id }).ok, true);
+    assert.deepEqual(await routes['skills/github'].post({ url: 'not-a-GitHub-repository' }), {
+      ok: false,
+      reason: 'give owner/repo, owner/repo/path or a github.com URL',
+    });
+    assert.deepEqual(await routes['skills/import'].post({ botId: 'missing', items: [] }), { ok: false, reason: 'no such bot' });
+    const badSkillImport = await routes['skills/import'].post({ botId: bot.id, items: [{ url: 'not-a-skill-source' }] });
+    assert.equal(badSkillImport.ok, false);
+    assert.match(badSkillImport.failed[0].reason, /give a local folder/);
+    const singleSkillImport = await routes['skills/import'].post({ botId: bot.id, items: null });
+    assert.equal(singleSkillImport.ok, false, 'a single malformed import is returned as one failed item');
+    assert.equal(singleSkillImport.failed.length, 1);
+    assert.deepEqual((await routes['apps/import'].post({ botId: bot.id, names: 'not-an-array' })).added, []);
+    const uploadedAvatar = await routes.avatar.post({ id: bot.id, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
+    assert.equal(uploadedAvatar.bot.avatar.kind, 'image');
+    assert.deepEqual(await routes.avatar.post({ id: bot.id, dataUrl: 'not-an-image' }), { ok: false, reason: 'send a PNG, JPEG, WebP or GIF image' });
+    const oversizedAvatar = await routes.avatar.post({ id: bot.id, dataUrl: `data:image/png;base64,${'A'.repeat(2_800_000)}` });
+    assert.deepEqual(oversizedAvatar, { ok: false, reason: 'the image is larger than 2 MB' });
+    assert.equal((await routes['avatar/clear'].post({ id: bot.id })).bot.avatar.kind, 'initials');
+    assert.deepEqual(await routes['skills/write'].post({ botId: bot.id, text: '   ' }), { ok: false, reason: 'describe the skill' });
+    assert.throws(() => routes['qa/library'].post({ action: 'save-role', role: {
+      id: 'custom-role',
+      name: { en: 'Custom role', zh: '自定义岗位' },
+      description: { en: 'A custom role.', zh: '自定义岗位。' },
+      skillIds: ['testing-types/not-synced'],
+    } }), /not in the synchronized QA catalog/);
+    assert.deepEqual(await routes['apps/import'].post({ botId: 'missing', names: [] }), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(await routes['delete'].post(absent), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(await routes['open'].post(absent), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(await routes['send'].post({ to: 'missing', text: 'hello' }), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(await routes['avatar'].post(absent), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(await routes['avatar/generate'].post(absent), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(await routes['avatar/clear'].post(absent), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(await routes['topic/new'].post(absent), { ok: false, reason: 'no such bot' });
+    assert.deepEqual(routes['threads/seen'].post({}), { ok: false, reason: 'no such message' });
+    assert.equal((await routes['schedules'].get(new URL('http://localhost/?bot=missing'))).items.length, 0);
+    assert.equal((await routes['schedules'].get(new URL(`http://localhost/?bot=${bot.id}`))).items.length, 0);
+    assert.deepEqual(await routes.primary.post(absent), { ok: false });
+    assert.equal(routes.settings.post({ patch: null }).ok, true);
+    await assert.rejects(routes['models/custom/delete'].post({ route: 'provider/openai' }), /only endpoints added in Bots/);
+    await assert.rejects(routes['models/login/connect'].post({ id: 'unknown' }), /this login cannot be used here/);
+    await assert.rejects(routes['models/login/disconnect'].post({ id: 'unknown' }), /unknown login/);
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('the Host GitHub Skill route lists a selected folder from the repository tree', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const oldFetch = globalThis.fetch;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-github-skill-route-'));
+  process.env.DSH_HOME = profile;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    const value = String(url);
+    requests.push(value);
+    if (value.endsWith('/repos/example/skills')) return new Response(JSON.stringify({ default_branch: 'main' }));
+    if (value.includes('/git/trees/main?recursive=1')) {
+      return new Response(JSON.stringify({ tree: [
+        { type: 'blob', path: 'skills/requirements/SKILL.md', size: 40 },
+        { type: 'blob', path: 'skills/requirements/review.md', size: 10 },
+      ] }));
+    }
+    if (value.includes('raw.githubusercontent.com')) return new Response('---\nname: Requirements Analyst\ndescription: Review requirements.\n---\n# Review');
+    throw new Error(`unexpected GitHub request: ${value}`);
+  };
+  const fresh = withMountedWebServer({ inject: false });
+  try {
+    const listing = await fresh.api.routes['skills/github'].post({ repo: 'example/skills/skills/requirements' });
+    assert.equal(listing.ok, true);
+    assert.equal(listing.skills[0].name, 'Requirements Analyst');
+    assert.equal(listing.skills[0].files, 2);
+    assert.ok(requests.some((url) => url.endsWith('/git/trees/main?recursive=1')));
+  } finally {
+    fresh.dispose();
+    globalThis.fetch = oldFetch;
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('custom model discovery uses the supplied key and returns sorted model ids', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const oldFetch = globalThis.fetch;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-model-discovery-'));
+  const requests = [];
+  process.env.DSH_HOME = profile;
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, headers: init.headers, signal: init.signal });
+    return { ok: true, async json() { return { data: [{ id: 'zeta' }, { id: 'alpha', display_name: 'Alpha' }, { id: '' }] }; } };
+  };
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const result = await mounted.api.routes['models/custom/test'].post({ api: 'openai-responses', baseURL: 'https://models.example/v1', key: 'temporary-key' });
+    assert.deepEqual(result, { ok: true, models: [{ id: 'alpha', name: 'Alpha' }, { id: 'zeta' }] });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, 'https://models.example/v1/models');
+    assert.equal(requests[0].headers.authorization, 'Bearer temporary-key');
+    assert.ok(requests[0].signal instanceof AbortSignal);
+  } finally {
+    mounted.dispose();
+    globalThis.fetch = oldFetch;
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('model source routes handle alternate provider namespaces and missing credentials or settings', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-model-sources-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const providers = { 'bots-local-review': { api: 'openai-completions', baseURL: 'https://models.example/v1', displayName: 'Local Review' } };
+  let descriptionFails = false;
+  let providerLookupFails = false;
+  const externalSettings = {
+    describe() {
+      if (descriptionFails) throw new Error('settings registry unavailable');
+      return [
+        { ns: 'llm-pi-ai', value: { providers } },
+        { ns: 'qa-provider-space', value: { providers } },
+      ];
+    },
+    async mutate(namespace, changes) {
+      assert.ok(['qa-provider-space', 'llm-pi-ai'].includes(namespace));
+      for (const change of changes) {
+        if (change.op === 'unset') delete providers[change.path.at(-1)];
+      }
+    },
+  };
+  const credentials = {
+    async listRecords() { throw new Error('credential listing unavailable'); },
+    async describe() { throw new Error('credential unavailable'); },
+    async unset() { throw new Error('credential already gone'); },
+    async deleteRecord() { throw new Error('login already gone'); },
+  };
+  fresh.ctx.get = (name) => {
+    if (name === 'llm') return {
+      listConfigurableProviders() {
+        if (providerLookupFails) throw new Error('provider metadata unavailable');
+        return [{ settingsNs: 'qa-provider-space', settingsPath: ['providers'] }];
+      },
+    };
+    if (name === 'settings') return externalSettings;
+    if (name === 'credentials') return credentials;
+    return undefined;
+  };
+  const api = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    const sources = await api.routes['models/sources'].get();
+    assert.deepEqual(sources.custom.map((entry) => entry.route), ['bots-local-review']);
+    assert.equal(sources.custom[0].keyConfigured, false);
+    assert.equal(sources.writable, true);
+
+    descriptionFails = true;
+    assert.deepEqual((await api.routes['models/sources'].get()).custom, [], 'unreadable settings produce an empty custom endpoint list');
+    descriptionFails = false;
+    providerLookupFails = true;
+    assert.deepEqual((await api.routes['models/sources'].get()).custom.map((entry) => entry.route), ['bots-local-review'], 'a failed provider namespace lookup falls back to the default namespace');
+    providerLookupFails = false;
+
+    assert.deepEqual(await api.routes['models/custom/delete'].post({ route: 'bots-local-review' }), { ok: true });
+    api.settings.save({ codex: { sync: true, route: false } });
+    assert.deepEqual(await api.routes['models/login/disconnect'].post({ id: 'codex' }), { ok: true });
+  } finally {
+    for (const cleanup of [...fresh.effects].reverse()) if (typeof cleanup === 'function') cleanup();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('the external app route reads the current profile and masks configured headers', async () => {
+  const oldHome = process.env.HOME;
+  const oldDshHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-external-apps-'));
+  process.env.HOME = profile;
+  process.env.DSH_HOME = profile;
+  writeFileSync(join(profile, '.claude.json'), JSON.stringify({ mcpServers: {
+    review: { type: 'http', url: 'https://mcp.example/review', headers: { Authorization: 'Bearer review-secret' } },
+  } }));
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const { items } = mounted.api.routes['apps/external'].get();
+    assert.equal(items.length, 1);
+    assert.equal(items[0].name, 'review');
+    assert.equal(items[0].config.headers.Authorization, 'Bea…');
+    assert.ok(!JSON.stringify(items).includes('review-secret'));
+    const bot = mounted.api.store.save({ name: 'Importer', handle: 'importer', apps: [
+      { template: 'mcp-http', name: 'Existing review', serverName: 'review', enabled: true, config: { url: 'https://old.example/mcp' } },
+      { template: 'mcp-http', name: 'Existing review two', serverName: 'review-2', enabled: true, config: { url: 'https://old2.example/mcp' } },
+    ] });
+    const imported = await mounted.api.routes['apps/import'].post({ botId: bot.id, names: ['Claude Code/review'] });
+    assert.deepEqual(imported.added, ['review']);
+    assert.ok(imported.bot.apps.some((app) => app.serverName === 'review-3'));
+    assert.equal(mounted.api.store.get(bot.id).apps.find((app) => app.serverName === 'review-3').config.headers.Authorization, 'Bearer review-secret');
+  } finally {
+    mounted.dispose();
+    process.env.HOME = oldHome;
+    process.env.DSH_HOME = oldDshHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('local Skill discovery skips absent folders in the selected user home', () => {
+  const oldHome = process.env.HOME;
+  const oldDshHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-local-skill-places-'));
+  process.env.HOME = profile;
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const api = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    assert.deepEqual(api.routes['skills/local'].get(), { places: [] });
+  } finally {
+    for (const cleanup of [...fresh.effects].reverse()) if (typeof cleanup === 'function') cleanup();
+    process.env.HOME = oldHome;
+    process.env.DSH_HOME = oldDshHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('skill writing follows the request language and settings and memory routes preserve their boundaries', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-route-actions-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const { routes, store } = mounted.api;
+    const bot = store.save({ name: 'Writer', handle: 'writer' });
+    const english = await routes['skills/write'].post({ botId: bot.id, text: 'Draft a release checklist' });
+    const agent = mounted.agentsById.get(english.sessionId);
+    assert.equal(english.ok, true);
+    assert.match(agent.inbox.at(-1).content[0].text, /Write a new skill for yourself/);
+    const chinese = await routes['skills/write'].post({ botId: bot.id, text: '编写发布检查清单' });
+    assert.equal(chinese.sessionId, english.sessionId);
+    assert.match(agent.inbox.at(-1).content[0].text, /请为你自己写一个新技能/);
+
+    const before = routes.settings.get().settings;
+    const saved = routes.settings.post({ patch: {
+      memory: { dream: false },
+      codex: { sync: true },
+      prices: { injected: { input: 1, output: 1 } },
+      teams: { injected: { name: 'Injected' } },
+      dispatcher: 'disabled',
+    } }).settings;
+    assert.equal(saved.memory.dream, false);
+    assert.deepEqual(saved.codex, before.codex);
+    assert.deepEqual(saved.prices, before.prices);
+    assert.deepEqual(saved.teams, before.teams);
+    assert.equal(saved.dispatcher, before.dispatcher);
+
+    assert.deepEqual(routes['memory/put'].post({ scope: 'missing', note: { text: 'invalid' } }), { ok: false, reason: 'no such bot or project' });
+    const added = routes['memory/put'].post({ scope: 'team', note: { text: 'Use short release notes.' } });
+    assert.equal(added.ok, true);
+    assert.equal(routes['memory/delete'].post({ scope: 'team', id: 'absent' }).ok, false);
+    assert.equal(routes['memory/delete'].post({ scope: 'team', id: added.note.id }).ok, true);
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('scheduled task routes create, update, toggle and delete entries and report missing IDs', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-schedule-routes-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const { routes, store } = mounted.api;
+    assert.deepEqual(await routes['schedules/save'].post({ botId: 'missing' }), { ok: false, reason: 'no such bot' });
+    const bot = store.save({ name: 'Scheduler', handle: 'scheduler' });
+    const timing = timingFrom({ kind: 'daily', time: '09:30', time_zone: 'UTC' }, 'UTC');
+    const created = await routes['schedules/save'].post({ botId: bot.id, title: 'Daily check', prompt: 'Check the QA queue', timing });
+    assert.equal(created.ok, true);
+    assert.equal(created.task.title, 'Daily check');
+    assert.equal(created.task.timing.daily.time, '09:30:00');
+    const updated = await routes['schedules/save'].post({ id: created.task.id, title: '  Morning check  ' });
+    assert.equal(updated.task.title, 'Morning check');
+    const paused = await routes['schedules/toggle'].post({ id: created.task.id, active: false });
+    assert.equal(paused.task.status, 'paused');
+    const resumed = await routes['schedules/toggle'].post({ id: created.task.id, active: true });
+    assert.equal(resumed.task.status, 'active');
+    assert.deepEqual(await routes['schedules/run'].post({ id: created.task.id }), { ok: true });
+    assert.deepEqual(await routes['schedules/delete'].post({ id: created.task.id }), { ok: true });
+    await assert.rejects(routes['schedules/delete'].post({ id: 'missing' }), /no such scheduled task/);
+    await assert.rejects(routes['schedules/toggle'].post({ id: 'missing' }), /no such scheduled task/);
+    await assert.rejects(routes['schedules/run'].post({ id: 'missing' }), /no such scheduled task/);
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('price and notice routes reject incomplete edits, save overrides, and dismiss the router notice', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-price-routes-'));
+  process.env.DSH_HOME = profile;
+  const mounted = withMountedWebServer({ inject: false });
+  try {
+    const { routes } = mounted.api;
+    assert.deepEqual(routes.prices.post({ model: '  ' }), { ok: false, reason: 'which model?' });
+    assert.equal(routes.prices.post({ model: 'Test/Model', price: { input: 2, output: 4 } }).ok, true);
+    assert.deepEqual(routes.prices.get().overrides['test/model'], { input: 2, output: 4, currency: 'USD' });
+    assert.equal(routes.prices.post({ model: 'TEST/MODEL', price: null }).ok, true);
+    assert.equal(routes.prices.get().overrides['test/model'], undefined);
+    assert.equal((await routes['prices/refresh'].post()).ok, true);
+    assert.deepEqual(routes['router-notice/dismiss'].post(), { ok: true, routerNoticePending: false });
+  } finally {
+    mounted.dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('a fresh profile starts with no bots or seed marker', () => {
   const bots = api.store.list();
-  assert.equal(bots.length, 1);
-  assert.equal(bots[0].role, 'primary');
-  assert.equal(bots[0].handle, 'atlas');
+  const hasSeedMarker = existsSync(join(process.env.DSH_HOME, 'cache', 'bots', 'seeded'));
+  // Later host tests use the shared fixture as an already-configured profile.
+  if (!api.store.primary()) api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' }, { createdBy: 'user' });
+  assert.equal(bots.length, 0);
+  assert.equal(hasSeedMarker, false);
+});
+
+test('qa-full stays uninstalled until explicit hire, then imports the selected language by role', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const freshHome = mkdtempSync(join(tmpdir(), 'bots-qa-home-'));
+  process.env.DSH_HOME = freshHome;
+  const fresh = fakeHarness();
+  const freshApi = apply(fresh.ctx, {});
+  const realFetch = globalThis.fetch;
+  const sourcePaths = [
+    'testing-types/test-strategy',
+    'testing-workflows/requirement-to-test',
+    'testing-workflows/multi-role-quality-synthesis',
+    'testing-types/requirements-analysis',
+    'testing-types/requirements-analysis-plus',
+    'testing-types/acceptance-criteria-review',
+    'testing-types/test-case-writing',
+    'testing-types/risk-based-testing',
+    'testing-types/test-case-reviewer',
+    'testing-types/api-testing',
+    'testing-types/ui-test-playwright',
+    'testing-workflows/tdd-quality-workflow',
+    'testing-workflows/pr-quality-review',
+    'testing-types/test-report-review',
+    'testing-types/regression-test-selection',
+    'testing-workflows/release-testing-workflow',
+    'testing-types/quality-gate-design',
+  ];
+  const expectedRoles = [
+    ['qa-lead', ['skills/zh/testing-types/test-strategy', 'skills/zh/testing-workflows/requirement-to-test', 'skills/zh/testing-workflows/multi-role-quality-synthesis']],
+    ['qa-requirement', ['skills/zh/testing-types/requirements-analysis', 'skills/zh/testing-types/requirements-analysis-plus', 'skills/zh/testing-types/acceptance-criteria-review']],
+    ['qa-designer', ['skills/zh/testing-types/test-case-writing', 'skills/zh/testing-types/risk-based-testing', 'skills/zh/testing-types/test-case-reviewer']],
+    ['qa-automation', ['skills/zh/testing-types/api-testing', 'skills/zh/testing-types/ui-test-playwright', 'skills/zh/testing-workflows/tdd-quality-workflow']],
+    ['qa-reviewer', ['skills/zh/testing-types/test-case-reviewer', 'skills/zh/testing-workflows/pr-quality-review', 'skills/zh/testing-types/test-report-review']],
+    ['qa-release', ['skills/zh/testing-types/regression-test-selection', 'skills/zh/testing-workflows/release-testing-workflow', 'skills/zh/testing-types/quality-gate-design']],
+  ];
+  let failedSkillPath = '';
+  const sourceRef = '8ba5194e1c9ea3449c067503aaf73871852a81ba';
+  const rawPrefix = 'https://raw.githubusercontent.com/naodeng/awesome-qa-skills/' + sourceRef + '/';
+  const originPrefix = 'https://github.com/naodeng/awesome-qa-skills/tree/' + sourceRef + '/';
+  const tree = ['zh', 'en'].flatMap((lang) => sourcePaths.map((p) => ({
+    type: 'blob',
+    path: 'skills/' + lang + '/' + p + '/SKILL.md',
+    size: 64,
+  })));
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/git/trees/')) return new Response(JSON.stringify({ tree }));
+    if (u.startsWith(rawPrefix)) {
+      const path = decodeURIComponent(u.slice(rawPrefix.length));
+      if (failedSkillPath && path === failedSkillPath + '/SKILL.md') return new Response('', { status: 503 });
+      const skillName = path.split('/').at(-2);
+      return new Response('---\nname: ' + skillName + '\ndescription: Skill for ' + skillName + '.\n---\n# Skill');
+    }
+    return new Response('unexpected request', { status: 500 });
+  };
+  try {
+    assert.deepEqual(freshApi.store.list(), []);
+    assert.equal(existsSync(join(freshHome, 'cache', 'bots', 'seeded')), false);
+    const qaTeam = (await freshApi.routes.teams.get()).find((team) => team.id === 'qa-full');
+    assert.ok(qaTeam, 'QA template is visible before any bot exists');
+    assert.deepEqual(qaTeam.bots.map((bot) => [bot.handle, bot.skills.map((skill) => skill.name)]), [
+      ['qa-lead', ['test-strategy', 'requirement-to-test', 'multi-role-quality-synthesis']],
+      ['qa-requirement', ['requirements-analysis', 'requirements-analysis-plus', 'acceptance-criteria-review']],
+      ['qa-designer', ['test-case-writing', 'risk-based-testing', 'test-case-reviewer']],
+      ['qa-automation', ['api-testing', 'ui-test-playwright', 'tdd-quality-workflow']],
+      ['qa-reviewer', ['test-case-reviewer', 'pr-quality-review', 'test-report-review']],
+      ['qa-release', ['regression-test-selection', 'release-testing-workflow', 'quality-gate-design']],
+    ]);
+    assert.deepEqual(freshApi.store.list(), [], 'listing the template does not hire bots');
+
+    failedSkillPath = 'skills/zh/testing-types/test-strategy';
+    const hired = await freshApi.routes['teams/hire'].post({ id: 'qa-full', lang: 'zh' });
+    assert.equal(hired.ok, true);
+    assert.ok(hired.skipped.some((item) => item.bot === 'qa-lead' && item.kind === 'skill' && item.name === 'test-strategy'));
+    assert.equal(freshApi.store.list().length, 7, 'one dispatcher is created only during explicit hire');
+    assert.equal(freshApi.store.primary().name, 'Atlas');
+    assert.equal(hired.dispatcherId, freshApi.store.primary().id);
+    let qaBots = freshApi.store.list().filter((bot) => bot.team === 'qa-full');
+    const expectedAfterFailure = expectedRoles.map(([handle, paths]) => [handle, paths.filter((path) => !path.endsWith('/test-strategy'))]);
+    assert.deepEqual(qaBots.map((bot) => [bot.handle, bot.skills.map((skill) => skill.origin.slice(originPrefix.length))]), expectedAfterFailure);
+    assert.ok(!qaBots.find((bot) => bot.handle === 'qa-lead').skills.some((skill) => skill.name === 'test-strategy'), 'a failed first import is not installed');
+    let zhSkills = qaBots.flatMap((bot) => bot.skills);
+    assert.equal(zhSkills.length, 17);
+    assert.equal(new Set(zhSkills.map((skill) => skill.origin)).size, 16);
+    assert.ok(zhSkills.every((skill) => skill.origin.includes('/skills/zh/')));
+    assert.ok(zhSkills.every((skill) => skill.origin.includes(sourceRef)));
+
+    failedSkillPath = '';
+    const rehired = await freshApi.routes['teams/hire'].post({ id: 'qa-full', lang: 'zh' });
+    assert.equal(freshApi.store.list().length, 7);
+    assert.deepEqual(rehired.bots.map((bot) => bot.id).sort(), hired.bots.filter((bot) => bot.team === 'qa-full').map((bot) => bot.id).sort());
+    qaBots = freshApi.store.list().filter((bot) => bot.team === 'qa-full');
+    assert.deepEqual(qaBots.map((bot) => [bot.handle, bot.skills.map((skill) => skill.origin.slice(originPrefix.length))]), expectedRoles);
+    zhSkills = qaBots.flatMap((bot) => bot.skills);
+    assert.equal(zhSkills.length, 18, 'the shared reviewer skill is bound to both roles');
+    assert.equal(new Set(zhSkills.map((skill) => skill.origin)).size, 17, 'only 17 unique source paths are imported');
+
+    const english = await freshApi.routes['teams/hire'].post({ id: 'qa-full', lang: 'en' });
+    qaBots = freshApi.store.list().filter((bot) => bot.team === 'qa-full');
+    assert.deepEqual(english.bots.map((bot) => bot.id).sort(), hired.bots.filter((bot) => bot.team === 'qa-full').map((bot) => bot.id).sort());
+    assert.equal(freshApi.store.list().length, 7);
+    assert.equal(qaBots.flatMap((bot) => bot.skills).length, 18);
+    assert.ok(qaBots.flatMap((bot) => bot.skills).every((skill) => skill.origin.includes('/skills/en/')));
+    assert.ok(qaBots.flatMap((bot) => bot.skills).every((skill) => skill.origin.includes(sourceRef)));
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+  }
+});
+
+test('QA catalog and library routes do not sync Skills or hire bots on read', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-qa-library-profile-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const freshApi = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  const cacheFile = join(profile, 'cache', 'bots', 'qa-skills-catalog.json');
+  try {
+    const catalog = await freshApi.request('GET', '/qa/catalog?lang=zh');
+    const library = await freshApi.request('GET', '/qa/library');
+    const readiness = await freshApi.request('POST', '/qa/readiness', { workflowId: 'sprint', lang: 'zh' });
+    assert.equal(catalog.status, 'not-synced');
+    assert.equal(catalog.count, 0);
+    assert.equal(existsSync(cacheFile), false, 'reading does not write a catalog cache');
+    assert.equal(library.rolePresets.length, 6);
+    assert.equal(library.workflowPresets.length, 3);
+    assert.deepEqual(library.teams, []);
+    const saved = await freshApi.request('POST', '/qa/library', {
+      action: 'save-team',
+      team: { id: 'sprint-squad', name: { en: 'Sprint QA Squad', zh: '迭代测试小队' }, roleIds: ['qa-lead', 'qa-reviewer'], workflowId: 'sprint' },
+    });
+    assert.equal(saved.team.id, 'sprint-squad');
+    assert.equal((await freshApi.request('GET', '/qa/library')).teams[0].name.zh, '迭代测试小队');
+    assert.equal(readiness.ready, false);
+    assert.ok(readiness.missing.some((item) => item.kind === 'bot'));
+    assert.deepEqual(freshApi.store.list(), [], 'readiness never hires a team');
+  } finally {
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('QA routes save, clone, and delete library entries and explain unsupported actions without hiring', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-qa-route-actions-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const freshApi = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    const role = await freshApi.request('POST', '/qa/library', {
+      action: 'save-role',
+      role: { id: 'qa-data-analyst', name: { en: 'Data Analyst', zh: '数据分析师' }, description: { en: '', zh: '' }, skillIds: ['testing-types/test-strategy'] },
+    });
+    assert.equal(role.role.id, 'qa-data-analyst');
+    const workflow = await freshApi.request('POST', '/qa/library', {
+      action: 'save-workflow',
+      workflow: {
+        id: 'qa-data-flow',
+        name: { en: 'Data QA Flow', zh: '数据 QA 流程' },
+        description: { en: '', zh: '' },
+        stages: [{ id: 'analysis', order: 1, dependsOn: [], roleIds: ['qa-data-analyst'], manualReviewRequired: false }],
+      },
+    });
+    assert.equal(workflow.workflow.id, 'qa-data-flow');
+    const team = await freshApi.request('POST', '/qa/library', {
+      action: 'save-team',
+      team: { id: 'qa-data-team', name: { en: 'Data QA Team', zh: '数据 QA 团队' }, roleIds: ['qa-data-analyst'], workflowId: 'qa-data-flow' },
+    });
+    assert.equal(team.team.roleIds[0], 'qa-data-analyst');
+    const cloned = await freshApi.request('POST', '/qa/library', { action: 'clone-preset', presetId: 'release' });
+    assert.equal(cloned.workflow.source.presetId, 'release');
+    assert.equal((await freshApi.request('POST', '/qa/library', { action: 'delete-workflow', id: cloned.workflow.id })).deleted, true);
+    assert.deepEqual(await freshApi.request('POST', '/qa/library', { action: 'unsupported' }), {
+      ok: false,
+      reason: 'choose save-role, save-workflow, save-team, clone-preset or delete-workflow',
+    });
+    assert.equal((await freshApi.request('POST', '/qa/readiness', { workflowId: 'missing-workflow' })).missing[0].kind, 'workflow');
+    await assert.rejects(freshApi.request('POST', '/qa/catalog', { sourceRef: 'main' }), /source is pinned/);
+    await assert.rejects(freshApi.request('POST', '/qa/teams/hire', { id: 'missing-team' }), /no saved QA team/);
+    await assert.rejects(freshApi.request('POST', '/qa/library', { action: 'delete-workflow', id: 'qa-data-flow' }), /used by a saved team/);
+    assert.equal(freshApi.store.list().length, 0);
+  } finally {
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('QA Workflow Run routes require existing Skills and Bots, dispatch Tickets, and record manual approval', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-qa-workflow-run-'));
+  const projectDir = join(profile, 'workspace');
+  mkdirSync(projectDir, { recursive: true });
+  writeFileSync(join(projectDir, 'requirements.md'), '# Account recovery\n');
+  process.env.DSH_HOME = profile;
+  const skill = {
+    skillId: 'analysis/requirements', language: 'zh', path: 'skills/zh/analysis/requirements',
+    version: '1.0.0', contentSha256: 'a'.repeat(64), name: '需求分析', description: '分析需求。',
+  };
+  const qaCatalog = {
+    all: () => [{ ...skill, availableLanguages: ['zh', 'en'], missingLanguages: ['en'] }],
+    hasSkill: (id) => id === skill.skillId,
+    list: () => ({ status: 'synced', count: 1, items: [{ ...skill }] }),
+    sync: async () => ({ status: 'synced', count: 1 }),
+  };
+  const fresh = fakeHarness();
+  const api = apply(fresh.ctx, {}, { home: profile, prices: false, sweep: false, startupPumpMs: 0, qaCatalog });
+  try {
+    const project = (await api.request('POST', '/projects/save', { project: { name: 'Account Recovery', key: 'ACCT', dir: projectDir } })).project;
+    api.routes['qa/library'].post({ action: 'save-role', role: {
+      id: 'qa-analyst', name: { en: 'QA Analyst', zh: '需求分析师' }, description: { en: 'Analyze requirements.', zh: '分析需求。' },
+      skillIds: [skill.skillId], version: '1.0.0',
+    } });
+    api.routes['qa/library'].post({ action: 'save-workflow', workflow: {
+      id: 'account-flow', name: { en: 'Account Flow', zh: '账户流程' }, description: { en: '', zh: '' },
+      stages: [{ id: 'analysis', order: 1, dependsOn: [], roleIds: ['qa-analyst'], required: true, manualReviewRequired: true }],
+    } });
+    const blocked = await api.request('POST', '/qa/runs', { action: 'start', projectId: project.id, workflowId: 'account-flow' });
+    assert.equal(blocked.ready, false);
+    assert.ok(blocked.missing.some((item) => item.kind === 'bot'));
+    assert.deepEqual((await api.request('GET', `/qa/runs?project=${project.id}`)).runs, []);
+    assert.deepEqual(api.store.list(), [], 'readiness does not create replacement bots');
+
+    const dispatcher = api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' });
+    const team = api.routes['teams/create'].post({ name: 'Account QA', tagline: 'QA team', color: '#4f46e5' }).team;
+    const worker = api.store.save({
+      name: 'QA Analyst', handle: 'qa-analyst', team: team.id, roleId: 'qa-analyst',
+      skills: [{ name: 'requirements', source: 'import', origin: `https://github.com/naodeng/awesome-qa-skills/tree/${'8ba5194e1c9ea3449c067503aaf73871852a81ba'}/${skill.path}`, enabled: true }],
+    });
+    api.routes['qa/library'].post({ action: 'save-role', role: {
+      id: 'qa-analyst', name: { en: 'QA Analyst', zh: '需求分析师' }, description: { en: 'Analyze requirements.', zh: '分析需求。' },
+      skillIds: [skill.skillId], version: '1.0.0', botId: worker.id,
+    } });
+
+    const started = await api.request('POST', '/qa/runs', { action: 'start', projectId: project.id, workflowId: 'account-flow', autoFlow: true });
+    assert.equal(started.ok, true);
+    assert.equal(started.run.status, 'RUNNING');
+    assert.equal(started.run.executionStatus, 'UNKNOWN');
+    assert.equal(api.store.primary().id, dispatcher.id);
+    const ticket = api.tickets.list().find((item) => item.qaRun?.runId === started.run.runId);
+    assert.ok(ticket, 'the existing Ticket system receives the QA role task');
+    assert.equal(ticket.qaRun.roleId, 'qa-analyst');
+    const report = {
+      id: 'account-analysis-1', runId: started.run.runId, sourceId: project.id, stageId: 'analysis', roleId: 'qa-analyst', attempt: 1,
+      facts: ['Account recovery is in scope'], evidence: [{ path: 'requirements.md', line: 1 }], findings: [], risks: [], gaps: [], questions: [], actions: [], confidence: 0.9,
+      skillSnapshot: { skillId: skill.skillId, version: skill.version },
+    };
+    api.tickets.addReport(ticket.id, { status: 'done', text: JSON.stringify(report) });
+    let waiting;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+      waiting = (await api.request('GET', `/qa/runs?project=${project.id}`)).runs[0];
+      if (waiting?.status === 'WAITING_REVIEW') break;
+    }
+    assert.equal(waiting.status, 'WAITING_REVIEW');
+    assert.deepEqual(waiting.artifacts, [], 'the production run route includes indexed artifacts');
+    assert.equal(waiting.stageRuns[0].attempts[0].reports[0].report.evidence[0].path, 'requirements.md');
+    const reviewed = await api.request('POST', '/qa/runs', { action: 'review', projectId: project.id, runId: waiting.runId, stageId: 'analysis', decision: 'PASS', comment: '检查完成' });
+    assert.equal(reviewed.run.status, 'COMPLETED');
+    assert.equal(reviewed.run.stageRuns[0].reviews[0].actor, 'user');
+    assert.equal(reviewed.run.executionStatus, 'UNKNOWN', 'design review does not claim actual tests passed');
+    const manifestPath = join(projectDir, '.ai-qa', 'runs', waiting.runId, 'manifest.json');
+    assert.equal(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).run.status, 'COMPLETED');
+  } finally {
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('a saved QA team hires only on request and reuses its role bots on retry', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-qa-team-hire-'));
+  process.env.DSH_HOME = profile;
+  const paths = [
+    'testing-types/test-strategy',
+    'testing-workflows/requirement-to-test',
+    'testing-workflows/multi-role-quality-synthesis',
+    'testing-types/test-case-reviewer',
+    'testing-workflows/pr-quality-review',
+    'testing-types/test-report-review',
+  ];
+  const ref = '8ba5194e1c9ea3449c067503aaf73871852a81ba';
+  const rawPrefix = `https://raw.githubusercontent.com/naodeng/awesome-qa-skills/${ref}/`;
+  const tree = paths.flatMap((path) => ['zh', 'en'].map((lang) => ({ type: 'blob', path: `skills/${lang}/${path}/SKILL.md`, size: 64 })));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const request = String(url);
+    if (request.includes('/git/trees/')) return new Response(JSON.stringify({ tree }));
+    if (request.startsWith(rawPrefix)) {
+      const name = decodeURIComponent(request.slice(rawPrefix.length)).split('/').at(-2);
+      return new Response(`---\nname: ${name}\ndescription: QA Skill ${name}.\n---\n# ${name}`);
+    }
+    return new Response('unexpected request', { status: 500 });
+  };
+  const fresh = fakeHarness();
+  const freshApi = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    freshApi.routes['qa/library'].post({ action: 'save-team', team: {
+      id: 'sprint-squad',
+      name: { en: 'Sprint QA Squad', zh: '迭代测试小队' },
+      roleIds: ['qa-lead', 'qa-reviewer'],
+      workflowId: 'sprint',
+    } });
+    assert.equal(freshApi.store.list().length, 0, 'saving a team design does not hire anyone');
+    const hired = await freshApi.routes['qa/teams/hire'].post({ id: 'sprint-squad', lang: 'zh' });
+    assert.equal(hired.ok, true);
+    assert.equal(freshApi.store.list().length, 3, 'one dispatcher and two selected roles are created');
+    assert.equal(freshApi.store.primary().name, 'Atlas');
+    const roleBots = freshApi.store.list().filter((bot) => bot.team === hired.team && bot.role !== 'primary');
+    assert.deepEqual(roleBots.map((bot) => [bot.roleId, bot.lead]), [['qa-lead', true], ['qa-reviewer', undefined]]);
+    assert.equal(roleBots[0].skills.length, 3);
+    assert.equal(roleBots[1].skills.length, 3);
+    const ids = roleBots.map((bot) => bot.id).sort();
+    const retried = await freshApi.routes['qa/teams/hire'].post({ id: 'sprint-squad', lang: 'zh' });
+    assert.deepEqual(freshApi.store.list().filter((bot) => bot.team === hired.team && bot.role !== 'primary').map((bot) => bot.id).sort(), ids);
+    assert.equal(retried.team, hired.team);
+
+    freshApi.routes['qa/library'].post({ action: 'save-team', team: {
+      id: 'reviewer-only-squad',
+      name: { en: 'Reviewer Only Squad', zh: '仅评审小队' },
+      roleIds: ['qa-reviewer'],
+      workflowId: 'sprint',
+    } });
+    const reviewerOnly = await freshApi.routes['qa/teams/hire'].post({ id: 'reviewer-only-squad', lang: 'en' });
+    const reviewer = freshApi.store.list().find((bot) => bot.team === reviewerOnly.team && bot.roleId === 'qa-reviewer');
+    assert.equal(reviewerOnly.dispatcherId, hired.dispatcherId, 'a team without an explicit QA lead reuses the existing dispatcher');
+    assert.equal(reviewer.lead, true, 'the first selected role leads a team with no QA lead role');
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('failed QA Skill preparation removes partial imports and creates no team members', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-qa-team-import-failure-'));
+  process.env.DSH_HOME = profile;
+  const ref = '8ba5194e1c9ea3449c067503aaf73871852a81ba';
+  const source = `https://raw.githubusercontent.com/naodeng/awesome-qa-skills/${ref}/`;
+  const tree = [
+    'testing-types/test-strategy',
+    'testing-workflows/requirement-to-test',
+    'testing-workflows/multi-role-quality-synthesis',
+  ].map((path) => ({ type: 'blob', path: `skills/zh/${path}/SKILL.md`, size: 64 }));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const request = String(url);
+    if (request.includes('/git/trees/')) return new Response(JSON.stringify({ tree }));
+    if (request.startsWith(source) && request.endsWith('/SKILL.md')) {
+      if (request.includes('/requirement-to-test/SKILL.md')) return new Response('', { status: 503 });
+      const skill = decodeURIComponent(request.slice(source.length)).split('/').at(-2);
+      return new Response(`---\nname: ${skill}\ndescription: ${skill} skill.\n---\n# ${skill}`);
+    }
+    return new Response('unexpected request', { status: 500 });
+  };
+  const fresh = fakeHarness();
+  const freshApi = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    freshApi.routes['qa/library'].post({ action: 'save-team', team: {
+      id: 'import-failure-team',
+      name: { en: 'Import Failure QA', zh: '导入失败 QA' },
+      roleIds: ['qa-lead'],
+      workflowId: 'sprint',
+    } });
+
+    await assert.rejects(
+      freshApi.routes['qa/teams/hire'].post({ id: 'import-failure-team', lang: 'zh' }),
+      /QA team Skills could not be prepared; no bots were created: could not download skills\/zh\/testing-workflows\/requirement-to-test\/SKILL\.md \(503\)/,
+    );
+
+    assert.deepEqual(freshApi.store.list(), [], 'skill preparation fails before a dispatcher or team member is created');
+    const skillCache = join(profile, 'cache', 'bots', 'skills');
+    assert.ok(!existsSync(skillCache) || readdirSync(skillCache).length === 0, 'successful and partial imports leave no unused Skill cache directories');
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('QA hiring reports a Skill language fallback and reuses an existing team, dispatcher and role bot', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-qa-team-reuse-'));
+  process.env.DSH_HOME = profile;
+  const strategy = 'testing-types/test-strategy';
+  const common = [strategy, 'testing-workflows/requirement-to-test', 'testing-workflows/multi-role-quality-synthesis'];
+  const zhPaths = [...common, ...Array.from({ length: 173 }, (_, i) => `testing-types/catalog-shared-${i}`)];
+  const enPaths = [...common.filter((path) => path !== strategy), ...Array.from({ length: 174 }, (_, i) => `testing-types/catalog-en-${i}`)];
+  const ref = '8ba5194e1c9ea3449c067503aaf73871852a81ba';
+  const rawPrefix = `https://raw.githubusercontent.com/naodeng/awesome-qa-skills/${ref}/`;
+  const tree = [['zh', zhPaths], ['en', enPaths]].flatMap(([lang, paths]) => paths.map((path) => ({ type: 'blob', path: `skills/${lang}/${path}/SKILL.md`, size: 64 })));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const request = String(url);
+    if (request.includes('/git/trees/')) return new Response(JSON.stringify({ tree }));
+    if (request.startsWith(rawPrefix)) {
+      const name = decodeURIComponent(request.slice(rawPrefix.length)).split('/').at(-2);
+      return new Response(`---\nname: ${name}\ndescription: QA Skill ${name}.\n---\n# ${name}`);
+    }
+    return new Response('unexpected request', { status: 500 });
+  };
+  const fresh = fakeHarness();
+  const freshApi = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    const dispatcher = freshApi.store.save({ name: 'Dispatcher', handle: 'dispatcher', role: 'primary' });
+    const hostTeam = freshApi.routes['teams/create'].post({ name: 'Existing QA Team', tagline: 'QA team to reuse', color: '#4f46e5' }).team;
+    const oldSkill = { name: 'Keep my custom note', description: '', content: '# Preserve me', enabled: true };
+    const oldRoleBot = freshApi.store.save({ name: 'Existing QA Lead', handle: 'existing-qa-lead', team: hostTeam.id, roleId: 'qa-lead', skills: [oldSkill] });
+    freshApi.routes['qa/library'].post({ action: 'save-team', team: {
+      id: 'reuse-team-blueprint',
+      name: { en: 'Reuse QA Team', zh: '复用 QA 团队' },
+      description: { en: 'Reuse existing host resources.', zh: '复用已有宿主资源。' },
+      roleIds: ['qa-lead'],
+      workflowId: 'sprint',
+      hostTeamId: hostTeam.id,
+    } });
+    await freshApi.routes['qa/catalog'].post({});
+
+    const hired = await freshApi.routes['qa/teams/hire'].post({ id: 'reuse-team-blueprint', lang: 'en' });
+    const roleBot = freshApi.store.get(oldRoleBot.id);
+    assert.equal(hired.team, hostTeam.id);
+    assert.equal(hired.dispatcherId, dispatcher.id);
+    assert.equal(hired.bots.some((bot) => bot.role === 'primary'), false, 'a pre-existing dispatcher is not returned as newly hired');
+    assert.equal(freshApi.store.list().length, 2, 'reusing the team creates neither another dispatcher nor another role bot');
+    assert.equal(roleBot.id, oldRoleBot.id);
+    assert.equal(roleBot.handle, oldRoleBot.handle);
+    assert.ok(roleBot.skills.some((skill) => skill.name === oldSkill.name), 'unrelated existing Skills remain assigned');
+    assert.equal(roleBot.lead, true);
+    assert.deepEqual(hired.warnings, [{ kind: 'language-fallback', roleId: 'qa-lead', skillId: strategy, requested: 'en', used: 'zh' }]);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('catalog combines scoped tools, model metadata and a registry fallback', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-catalog-profile-'));
+  process.env.DSH_HOME = profile;
+  const host = fakeHarness();
+  const originalGet = host.ctx.get;
+  let catalogMode = 'complete';
+  let toolViewMode = 'visible';
+  const llm = {
+    listProviders: () => [
+      { id: 'bots-custom', name: 'Custom Endpoint' },
+      { id: 'openai-codex', name: 'Codex Login' },
+      { id: 'openai' },
+      { id: 'unavailable', name: 'Unavailable' },
+    ],
+    async listModels(provider) {
+      if (provider === 'unavailable') throw new Error('provider offline');
+      return provider === 'openai'
+        ? [{ id: 'unnamed-model' }]
+        : [{ id: 'reasoned-model', name: 'Reasoned Model' }, { id: 'plain-model' }];
+    },
+    async resolveModelInfo(provider, model) {
+      if (provider === 'openai') throw new Error('model metadata unavailable');
+      if (model === 'reasoned-model') return {
+        reasoning: { efforts: [{ id: 'high' }, { id: 'low', name: 'Low' }], defaultEffort: 'high' },
+        context: { contextWindow: 128_000 },
+      };
+      return null;
+    },
+  };
+  host.ctx.tools.definitions = () => [
+    { name: 'visible-tool', description: 'Available to this Agent.' },
+    { name: 'bot_list', description: 'A built-in tool.' },
+    { name: 'mcp__files__read', description: 'An MCP tool.' },
+    { name: 'run_code', description: 'Internal runtime tool.' },
+  ];
+  host.ctx.tools.view = () => {
+    if (toolViewMode === 'throws') throw new Error('tool view is unavailable');
+    return { restrictableNames: new Set(['hidden-tool', 'visible-tool']) };
+  };
+  host.ctx.get = (name) => {
+    if (name === 'llm') {
+      if (catalogMode === 'plain') return {
+        listProviders: () => [{ id: 'basic' }],
+        async listModels() { return [{ id: 'bare-model' }]; },
+      };
+      if (catalogMode === 'broken') return { listProviders() { throw new Error('model registry failed'); } };
+      if (catalogMode === 'empty') return {};
+      return llm;
+    }
+    if (name === 'credentials') return { listRecords: async () => [{ key: 'llm-pi-ai/openai-codex', kind: 'grant' }] };
+    if (name === 'agentDefaultModel') return {
+      currentSelection: () => catalogMode === 'broken' ? (() => { throw new Error('default model is unavailable'); })() : catalogMode === 'plain' ? { provider: 'basic' } : { provider: 'openai', model: 'unnamed-model' },
+    };
+    if (name === 'skills') return { list: async (options) => {
+      if (options.scope) throw new Error('scoped registry is unavailable');
+      return [
+        { name: 'alpha', description: 'first\n  second', source: 'shared' },
+        { name: 'runtime-skill', description: 'Internal', provider: 'runtime' },
+        { name: 'host-skill', description: 'Registered by the plugin', source: 'bots' },
+        { name: 'beta', description: null },
+      ];
+    } };
+    return originalGet(name);
+  };
+  const api = apply(host.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    api.store.save({ name: 'Dispatcher', handle: 'dispatcher', role: 'primary' });
+    const sample = api.store.save({ name: 'Catalog Sample', handle: 'catalog-sample' });
+    await api.routes.open.post({ id: sample.id });
+    const result = await api.routes.catalog.get();
+    assert.deepEqual(result.tools, [
+      { name: 'hidden-tool', description: '' },
+      { name: 'visible-tool', description: 'Available to this Agent.' },
+    ]);
+    assert.deepEqual(result.models.map((model) => [model.provider, model.model, model.source]), [
+      ['bots-custom', 'reasoned-model', 'custom'],
+      ['bots-custom', 'plain-model', 'custom'],
+      ['openai-codex', 'reasoned-model', 'login'],
+      ['openai-codex', 'plain-model', 'login'],
+      ['openai', 'unnamed-model', undefined],
+    ]);
+    assert.deepEqual(result.models[0].efforts, [{ id: 'high', name: 'high' }, { id: 'low', name: 'Low' }]);
+    assert.equal(result.models[0].defaultEffort, 'high');
+    assert.equal(result.models[0].context, 128_000);
+    assert.equal(result.models[4].label, 'openai · unnamed-model');
+    assert.deepEqual(result.defaultModel, { provider: 'openai', model: 'unnamed-model' });
+    assert.deepEqual(result.skills, [{ name: 'alpha', description: 'first second' }, { name: 'beta', description: '' }]);
+    assert.ok(result.teamDeny.includes('subagent'));
+    assert.ok(result.teamDeny.includes('workflow'));
+
+    catalogMode = 'plain';
+    toolViewMode = 'throws';
+    const plain = await api.routes.catalog.get();
+    assert.deepEqual(plain.models, [{ provider: 'basic', model: 'bare-model', label: 'basic · bare-model', group: 'basic', name: 'bare-model' }]);
+    assert.equal(plain.defaultModel, null, 'a partial default-model selection is ignored');
+    assert.equal(plain.tools.some((tool) => tool.name === 'hidden-tool'), false, 'the visible definitions remain when the permission view is unavailable');
+
+    catalogMode = 'broken';
+    const broken = await api.routes.catalog.get();
+    assert.deepEqual(broken.models, [], 'a provider registry failure leaves an empty model list');
+    assert.equal(broken.defaultModel, null, 'a default-model service failure leaves no default selection');
+
+    catalogMode = 'empty';
+    const empty = await api.routes.catalog.get();
+    assert.deepEqual(empty.models, [], 'a Harness without an LLM provider registry still returns a catalog');
+  } finally {
+    for (const effect of [...host.effects].reverse()) if (typeof effect === 'function') effect();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('catalog and Skill discovery fall back when Host registries fail', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-catalog-registry-failure-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const get = fresh.ctx.get;
+  fresh.ctx.get = (name) => name === 'skills'
+    ? { async list() { throw new Error('Skill registry unavailable'); } }
+    : get(name);
+  const api = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    assert.deepEqual((await api.routes['skills/library'].get()).skills, []);
+    const bot = api.store.save({ name: 'Catalog probe', handle: 'catalog-probe' });
+    const { sessionId } = await api.routes.open.post({ id: bot.id });
+    Object.defineProperty(fresh.agentsById.get(sessionId), 'ctx', { get() { throw new Error('Agent scope unavailable'); } });
+    const catalog = await api.routes.catalog.get();
+    assert.deepEqual(catalog.tools, [], 'a failed scope lookup still returns a model and Skill catalog');
+    assert.deepEqual(catalog.skills, []);
+  } finally {
+    for (const cleanup of [...fresh.effects].reverse()) if (typeof cleanup === 'function') cleanup();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
 });
 
 test('registers the bot tools', () => {
   for (const n of ['bot_list', 'bot_create', 'bot_update', 'bot_delete', 'bot_send_message', 'bot_schedule']) assert.ok(h.tools.has(n), n);
+  for (const [name, args] of [
+    ['bot_list', {}],
+    ['bot_send_message', { to: '@atlas', text: 'Check the queue.' }],
+    ['bot_recall', { ref: 'tickets' }],
+    ['memory_search', { query: 'release notes' }],
+  ]) assert.equal(h.tools.get(name).isConcurrencySafe(args), true, `${name} accepts parallel execution for valid arguments`);
+  for (const [name, tool] of h.tools) {
+    if (typeof tool.output?.render === 'function') {
+      assert.deepEqual(tool.output.render({}, { text: `Rendered ${name}` }), [{ type: 'text', text: `Rendered ${name}` }]);
+    }
+    if (typeof tool.output?.presentationMeta === 'function') {
+      assert.ok(tool.output.presentationMeta({}, { text: 'result', bots: [], bot: {}, ticket: null, task: null, note: null, scope: 'team', to: null, from: null, via: null, thread: null }));
+    }
+    if (typeof tool.isConcurrencySafe === 'function') assert.equal(typeof tool.isConcurrencySafe(), 'boolean');
+  }
 });
 
 test('bot_create makes a bot with a unique handle and skills', async () => {
@@ -180,13 +1596,86 @@ test('tool denial and edits are re-applied to the live agent', async () => {
 });
 
 test('bot_schedule creates tasks on the bot conversation', async () => {
-  const r = await call('bot_schedule', { action: 'create', bot: '@researcher', title: 'Morning digest', prompt: 'Summarise news', kind: 'daily', time: '9:00', time_zone: 'Asia/Singapore' });
-  assert.equal(r.task.timing.daily.time, '09:00:00');
-  assert.match(r.text, /daily at 09:00/);
-  const list = await api.routes.schedules.get(new URL('http://x/?bot=' + api.store.find('researcher').id));
-  assert.equal(list.items.length, 1);
-  const paused = await call('bot_schedule', { action: 'pause', id: r.task.id });
-  assert.equal(paused.task.status, 'paused');
+  const bot = api.store.save({ name: 'Schedule Create Probe', handle: 'schedule-create-probe' });
+  try {
+    const r = await call('bot_schedule', { action: 'create', bot: '@schedule-create-probe', title: 'Morning digest', prompt: 'Summarise news', kind: 'daily', time: '9:00', time_zone: 'Asia/Singapore' });
+    assert.equal(r.task.timing.daily.time, '09:00:00');
+    assert.match(r.text, /daily at 09:00/);
+    const list = await api.routes.schedules.get(new URL('http://x/?bot=' + bot.id));
+    assert.equal(list.items.length, 1);
+    const paused = await call('bot_schedule', { action: 'pause', id: r.task.id });
+    assert.equal(paused.task.status, 'paused');
+  } finally {
+    if (api.store.get(bot.id)) await api.routes.delete.post({ id: bot.id });
+  }
+});
+
+test('bot_schedule lists, updates, runs, resumes and removes scheduled tasks', async () => {
+  const bot = api.store.save({ name: 'Schedule Probe', handle: 'schedule-probe' });
+  try {
+    const before = await call('bot_schedule', { action: 'list', bot: '@schedule-probe' });
+    assert.match(before.text, /has no scheduled tasks/);
+    const created = await call('bot_schedule', { action: 'create', bot: '@schedule-probe', title: 'QA review', prompt: 'Review open cases', kind: 'every', every_minutes: 30 });
+    const id = created.task.id;
+    const updated = await call('bot_schedule', { action: 'update', id, title: 'Updated QA review', prompt: 'Review the latest cases', kind: 'weekly', time: '10:15', weekdays: [1, 3, 5], time_zone: 'UTC' });
+    assert.match(updated.text, /Updated "Updated QA review"/);
+    assert.equal(updated.task.timing.weekly.weekdays.join(','), '1,3,5');
+    const resumed = await call('bot_schedule', { action: 'resume', id });
+    assert.equal(resumed.task.status, 'active');
+    const run = await call('bot_schedule', { action: 'run', id });
+    assert.match(run.text, /delivered now/);
+    const listed = await call('bot_schedule', { action: 'list', bot: '@schedule-probe' });
+    assert.match(listed.text, /Updated QA review/);
+    const removed = await call('bot_schedule', { action: 'delete', id });
+    assert.match(removed.text, /Deleted task/);
+    const after = await call('bot_schedule', { action: 'list', bot: '@schedule-probe' });
+    assert.doesNotMatch(after.text, /Updated QA review/);
+    await assert.rejects(call('bot_schedule', { action: 'run', id: `${id}-missing` }), /no such scheduled task/);
+    await assert.rejects(call('bot_schedule', { action: 'update', id: `${id}-missing`, title: 'No row' }), /no such scheduled task/);
+    await assert.rejects(call('bot_schedule', { action: 'list', bot: '@missing-bot' }), /no bot "@missing-bot"/);
+    await assert.rejects(call('bot_schedule', { action: 'unsupported' }), /action.*must be one of/);
+  } finally {
+    if (api.store.get(bot.id)) await api.routes.delete.post({ id: bot.id });
+  }
+});
+
+test('bot_schedule refuses to create work without a bot or schedule service', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-schedule-service-missing-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    await assert.rejects(fresh.tools_call('bot_schedule', { action: 'create', title: 'QA review', prompt: 'Check cases', kind: 'daily', time: '09:00' }), /say which bot/);
+    const bot = host.store.save({ name: 'Schedule Probe', handle: 'schedule-probe' });
+    const get = fresh.ctx.get;
+    fresh.ctx.get = (name) => name === 'schedule' ? undefined : get(name);
+    await assert.rejects(fresh.tools_call('bot_schedule', { action: 'create', bot: '@schedule-probe', title: 'QA review', prompt: 'Check cases', kind: 'daily', time: '09:00' }), /scheduled tasks are unavailable/);
+    assert.equal(host.store.get(bot.id).sessionId, null, 'refusing a schedule does not create a bot conversation');
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('bot_schedule rejects an action outside its documented action list', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-schedule-unknown-action-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    host.store.save({ name: 'Scheduler', handle: 'scheduler', role: 'primary' });
+    await assert.rejects(fresh.tools_call('bot_schedule', { action: 'unknown' }), /action.*must be one of/);
+    // Preserve a defense in the executor if a future schema accidentally accepts an unsupported action.
+    fresh.tools.get('bot_schedule').parameters.properties.action.enum.push('schema-regression-probe');
+    await assert.rejects(fresh.tools_call('bot_schedule', { action: 'schema-regression-probe' }), /unknown action/);
+  } finally {
+    for (const cleanup of [...fresh.effects].reverse()) if (typeof cleanup === 'function') cleanup();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
 });
 
 test('the dispatcher cannot be deleted while others exist', async () => {
@@ -217,6 +1706,239 @@ test('open-computer-use app maps to an mcp-client stdio row', () => {
   assert.equal(c.transport, 'stdio');
   assert.equal(c.command, '/x/ocu');
   assert.equal(c.toolCallTimeoutMs, 180000);
+});
+
+test('Open Computer Use installer validates releases and cleans its temporary files through injected system boundaries', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  try {
+    await assert.rejects(installOcu({ fetchImpl: async () => { throw new Error('must not fetch off macOS'); } }), /macOS only/);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+
+  await assert.rejects(installOcu({ fetchImpl: async () => ({ ok: false, status: 503 }) }), /GitHub answered 503/);
+  const noAsset = async () => ({ ok: true, json: async () => ({ tag_name: 'v1.2.3' }) });
+  await assert.rejects(installOcu({ fetchImpl: noAsset }), /has no macOS .* build/);
+
+  const assetName = `ocu-macos-${process.arch === 'arm64' ? 'arm64' : 'x64'}.tar.gz`;
+  const release = { tag_name: 'v1.2.3', assets: [{ name: 'release-notes.txt' }, { name: assetName, browser_download_url: 'https://example.invalid/ocu.tar.gz' }] };
+  const fetchImpl = async (url) => String(url).includes('/releases/latest')
+    ? { ok: true, json: async () => release }
+    : { ok: false, status: 404 };
+  await assert.rejects(installOcu({ fetchImpl }), /download failed \(404\)/);
+
+  const archDescriptor = Object.getOwnPropertyDescriptor(process, 'arch');
+  const otherArch = process.arch === 'arm64' ? 'x64' : 'arm64';
+  Object.defineProperty(process, 'arch', { ...archDescriptor, value: otherArch });
+  try {
+    const otherAsset = `ocu-macos-${otherArch}.tar.gz`;
+    const otherArchFetch = async (url) => String(url).includes('/releases/latest')
+      ? { ok: true, json: async () => ({ tag_name: 'v1.2.3', assets: [{ name: otherAsset, browser_download_url: 'https://example.invalid/ocu.tar.gz' }] }) }
+      : { ok: false, status: 404 };
+    await assert.rejects(installOcu({ fetchImpl: otherArchFetch }), /download failed \(404\)/);
+  } finally {
+    Object.defineProperty(process, 'arch', archDescriptor);
+  }
+
+  let tarWork = '';
+  const fetchArchive = async (url) => String(url).includes('/releases/latest')
+    ? { ok: true, json: async () => release }
+    : { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+  const commands = [];
+  const runCommand = async (command, args) => {
+    commands.push(command);
+    if (command === 'tar') {
+      tarWork = args[args.indexOf('-C') + 1];
+      const extracted = join(tarWork, assetName.replace(/\.tar\.gz$/, ''));
+      mkdirSync(extracted, { recursive: true });
+      writeFileSync(join(extracted, 'install.sh'), '#!/bin/sh\n');
+      return '';
+    }
+    return 'installed without invoking the machine installer';
+  };
+  const result = await installOcu({ fetchImpl: fetchArchive, runCommand, findOcuPath: () => '/tmp/fake-ocu' });
+  assert.deepEqual(result, { version: 'v1.2.3', path: '/tmp/fake-ocu', log: 'installed without invoking the machine installer' });
+  assert.deepEqual(commands, ['tar', '/bin/sh']);
+  assert.equal(existsSync(tarWork), false, 'the archive is removed after installation completes');
+
+  await assert.rejects(installOcu({ fetchImpl: fetchArchive, runCommand: async () => '' }), /the release has no install\.sh/);
+
+  const missingPath = await installOcu({ fetchImpl: fetchArchive, runCommand, findOcuPath: () => '' }).then(() => null, (error) => error);
+  assert.match(missingPath.message, /finished but .* is missing/);
+});
+
+test('Open Computer Use installer reports errors from its default command runner', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const oldPath = process.env.PATH;
+  const commandDir = mkdtempSync(join(tmpdir(), 'ocu-default-runner-'));
+  const fakeTar = join(commandDir, 'tar');
+  writeFileSync(fakeTar, '#!/bin/sh\nprintf "simulated extraction failure\\n" >&2\nexit 2\n');
+  chmodSync(fakeTar, 0o755);
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+  process.env.PATH = `${commandDir}${delimiter}${oldPath ?? ''}`;
+  try {
+    const assetName = `ocu-macos-${process.arch === 'arm64' ? 'arm64' : 'x64'}.tar.gz`;
+    const release = { tag_name: 'v1.2.3', assets: [{ name: assetName, browser_download_url: 'https://example.invalid/ocu.tar.gz' }] };
+    const fetchImpl = async (url) => String(url).includes('/releases/latest')
+      ? { ok: true, json: async () => release }
+      : { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    await assert.rejects(installOcu({ fetchImpl }), /tar failed: simulated extraction failure/);
+
+    writeFileSync(fakeTar, '#!/bin/sh\nexit 2\n');
+    chmodSync(fakeTar, 0o755);
+    await assert.rejects(installOcu({ fetchImpl }), /tar failed:/);
+
+    const installDir = assetName.replace(/\.tar\.gz$/, '');
+    writeFileSync(fakeTar, `#!/bin/sh\ndest=''\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = "-C" ]; then shift; dest="$1"; fi\n  shift\ndone\nmkdir -p "$dest/${installDir}"\nprintf '#!/bin/sh\\nprintf "installed by default runner\\\\n"\\n' > "$dest/${installDir}/install.sh"\n`);
+    chmodSync(fakeTar, 0o755);
+    const installed = await installOcu({ fetchImpl, findOcuPath: () => '/tmp/fake-ocu' });
+    assert.deepEqual(installed, { version: 'v1.2.3', path: '/tmp/fake-ocu', log: 'installed by default runner\n' });
+  } finally {
+    process.env.PATH = oldPath;
+    Object.defineProperty(process, 'platform', platform);
+    rmSync(commandDir, { recursive: true, force: true });
+  }
+});
+
+test('the Host releases its Open Computer Use install lock after an installer error', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-ocu-route-'));
+  const realFetch = globalThis.fetch;
+  process.env.DSH_HOME = profile;
+  globalThis.fetch = async () => ({ ok: false, status: 503 });
+  const fresh = fakeHarness();
+  const freshApi = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    await assert.rejects(freshApi.routes['ocu/install'].post(), /GitHub answered 503/);
+    await assert.rejects(freshApi.routes['ocu/install'].post(), /GitHub answered 503/, 'finally clears the in-progress flag for a retry');
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('installing Open Computer Use reconciles already running bots that use it', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const oldFetch = globalThis.fetch;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-ocu-reconcile-'));
+  process.env.DSH_HOME = profile;
+  globalThis.fetch = async () => { throw new Error('unexpected network request'); };
+  const fresh = fakeHarness();
+  let installs = 0;
+  const freshApi = apply(fresh.ctx, {}, {
+    prices: false,
+    sweep: false,
+    startupPumpMs: 0,
+    installOcu: async () => {
+      installs += 1;
+      return { version: 'v1.2.3', path: '/tmp/fake-ocu', log: 'installed' };
+    },
+  });
+  try {
+    const bot = freshApi.routes.save.post({ bot: {
+      name: 'Visual QA',
+      handle: 'visual-qa',
+      apps: [{ template: 'open-computer-use', name: 'Open Computer Use', serverName: 'ocu', enabled: true, values: {} }],
+    } }).bot;
+    await fresh.tools_call('bot_send_message', { to: '@visual-qa', text: 'Inspect the release dialog.' });
+    const activeBot = freshApi.store.get(bot.id);
+    const agent = fresh.agentsById.get(activeBot.sessionId);
+    const oldPersona = agent.sections.get('bots:persona');
+    assert.ok(oldPersona, 'the active bot had already installed its persona');
+
+    const result = await freshApi.routes['ocu/install'].post();
+
+    assert.deepEqual(result, { ok: true, version: 'v1.2.3', path: '/tmp/fake-ocu', ocu: { installed: true, path: '/tmp/fake-ocu' } });
+    assert.equal(installs, 1);
+    assert.notEqual(agent.sections.get('bots:persona'), oldPersona, 'the live bot was reconciled after installation');
+  } finally {
+    globalThis.fetch = oldFetch;
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('a second Open Computer Use install request is refused while the first is running', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-ocu-lock-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  let resolveInstall;
+  let markStarted;
+  let calls = 0;
+  const installStarted = new Promise((resolve) => { markStarted = resolve; });
+  const pendingInstall = new Promise((resolve) => { resolveInstall = resolve; });
+  const freshApi = apply(fresh.ctx, {}, {
+    prices: false,
+    sweep: false,
+    startupPumpMs: 0,
+    installOcu: () => {
+      calls += 1;
+      markStarted();
+      return pendingInstall;
+    },
+  });
+  try {
+    const first = freshApi.routes['ocu/install'].post();
+    await installStarted;
+
+    assert.deepEqual(await freshApi.routes['ocu/install'].post(), { ok: false, reason: 'an install is already running' });
+    assert.equal(calls, 1);
+
+    resolveInstall({ version: 'v1.2.3', path: '/tmp/fake-ocu', log: 'installed' });
+    assert.equal((await first).ok, true);
+  } finally {
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('memory consolidation streams model text by part and records a provider failure', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-memory-stream-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const requests = [];
+  const llm = {
+    async *stream(request) {
+      requests.push(request);
+      if (request.sessionId.startsWith('bots-dream-') && request.sessionId !== 'bots-dream-team') {
+        yield { type: 'text-delta', index: 0, text: '{"notes":[]}' };
+        yield { type: 'usage', usage: { inputTokens: 11, outputTokens: 3 } };
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: 'provider unavailable' } } };
+        return;
+      }
+      yield { type: 'text-delta', index: 2, text: '"}' };
+      yield { type: 'text-delta', index: 0, text: '{"digest":"' };
+      yield { type: 'text-delta', index: 1, text: 'Team digest.' };
+      yield { type: 'usage', usage: { inputTokens: 23, outputTokens: 5 } };
+      yield { type: 'finish', reason: { kind: 'completed' } };
+    },
+  };
+  const getService = fresh.ctx.get;
+  fresh.ctx.get = (name) => name === 'llm' ? llm : getService(name);
+  const freshApi = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    const bot = freshApi.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary', model: { provider: 'magpie', model: 'deepseek-chat' } });
+    freshApi.memory.addJournal({ bot: bot.id, title: 'Release review', summary: 'Reviewed the latest release.' });
+
+    const result = await freshApi.dream({ reason: 'manual' });
+
+    assert.deepEqual(result.errors, [{ bot: bot.id, reason: 'provider unavailable' }]);
+    assert.equal(result.digest.text, 'Team digest.');
+    assert.deepEqual(requests.map((request) => request.sessionId), [`bots-dream-${bot.id}`, 'bots-dream-team']);
+    assert.ok(requests.every((request) => request.signal instanceof AbortSignal));
+    assert.equal(freshApi.ledger.calls().filter((row) => row.r === 'dream').length, 1);
+  } finally {
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
 });
 
 test('persona text for a lone non-dispatcher', () => {
@@ -287,6 +2009,41 @@ test('AI avatar retries a dropped gateway connection', async () => {
   }
 });
 
+test('avatar updates survive an image-plugin lookup error and an image service error', async () => {
+  const bot = api.store.save({ name: 'Image lookup probe' });
+  const originalGet = h.ctx.tools.get;
+  h.ctx.tools.get = () => { throw new Error('tool registry unavailable'); };
+  try {
+    const missing = await call('bot_update', { bot: `@${bot.handle}`, avatar_prompt: 'a simple blue compass' });
+    assert.match(missing.text, /AI avatars need the Images plugin/);
+    assert.equal(api.store.get(bot.id).avatar.kind, 'initials');
+  } finally {
+    h.ctx.tools.get = originalGet;
+  }
+
+  h.tools.set('generate_image', { name: 'generate_image', async execute() { throw new Error('image service unavailable'); } });
+  h.ctx.tools.get = (name) => h.tools.get(name);
+  try {
+    const failed = await call('bot_update', { bot: `@${bot.handle}`, avatar_prompt: 'a simple blue compass' });
+    assert.match(failed.text, /picture could not be drawn: image service unavailable/);
+    assert.equal(api.store.get(bot.id).avatar.kind, 'initials');
+  } finally {
+    h.ctx.tools.get = originalGet;
+    h.tools.delete('generate_image');
+  }
+});
+
+test('a model selection failure leaves the saved bot model in place', async () => {
+  const bot = api.store.save({ name: 'Model selection probe', model: { provider: 'before', model: 'one' } });
+  const sessionId = await api.userSend(bot, 'Check the new model.');
+  const agent = h.agentsById.get(sessionId);
+  agent.model.select = () => { throw new Error('model provider unavailable'); };
+
+  await api.routes.save.post({ bot: { id: bot.id, model: { provider: 'after', model: 'two' } } });
+
+  assert.deepEqual(api.store.get(bot.id).model, { provider: 'after', model: 'two' });
+});
+
 test('a bot manages avatars: drawn by AI from a description, taken from an image file, or back to letters', async () => {
   const { writeFileSync } = await import('node:fs');
   const png = join(process.env.DSH_HOME, 'portrait.png');
@@ -327,7 +2084,94 @@ test('a bot manages avatars: drawn by AI from a description, taken from an image
   const txt = join(process.env.DSH_HOME, 'note.txt');
   writeFileSync(txt, 'not a picture');
   await assert.rejects(call('bot_update', { bot: '@researcher', avatar_file: txt }), /must be a PNG, JPEG, WebP or GIF image/);
+  await assert.rejects(call('bot_update', { bot: '@researcher', avatar_file: join(process.env.DSH_HOME, 'missing.png') }), /cannot read .*ENOENT/);
   await assert.rejects(call('bot_update', { bot: '@researcher', avatar_file: 'portrait.png' }), /absolute path/);
+});
+
+test('a failed background avatar notice is logged without rejecting the bot update', async () => {
+  const bot = api.store.save({ name: 'Drawing note probe', handle: 'drawing-note-probe' });
+  const sessionId = await api.userSend(bot, 'Update your avatar');
+  const agent = h.agentsById.get(sessionId);
+  const originalSteer = agent.steer;
+  const originalGet = h.ctx.tools.get;
+  const originalWarn = h.ctx.logger.warn;
+  const warnings = [];
+  agent.steer = () => { throw new Error('conversation is unavailable'); };
+  h.ctx.logger.warn = (message) => warnings.push(message);
+  h.tools.set('generate_image', { name: 'generate_image', async execute() { throw new Error('image service unavailable'); } });
+  h.ctx.tools.get = (name) => h.tools.get(name);
+  try {
+    const updated = await call('bot_update', { bot: '@drawing-note-probe', avatar_prompt: 'a simple blue compass' }, sessionId);
+    assert.match(updated.text, /being drawn in the background/);
+    await settle(20);
+    assert.equal(api.store.get(bot.id).avatar.kind, 'initials', 'a failed draw leaves the current avatar intact');
+    assert.ok(warnings.some((message) => /the note about @drawing-note-probe's avatar did not arrive/.test(message)));
+  } finally {
+    agent.steer = originalSteer;
+    h.ctx.tools.get = originalGet;
+    h.ctx.logger.warn = originalWarn;
+    h.tools.delete('generate_image');
+  }
+});
+
+test('a background avatar draw continues when its chat origin cannot be read', async () => {
+  const bot = api.store.save({ name: 'Drawing origin probe' });
+  const sessionId = await api.userSend(bot, 'Draw a new avatar');
+  const originalGet = h.ctx.tools.get;
+  const replyPlan = api.channels.replyPlan;
+  let lookups = 0;
+  h.tools.set('generate_image', { name: 'generate_image', async execute() { throw new Error('image service unavailable'); } });
+  h.ctx.tools.get = (name) => h.tools.get(name);
+  api.channels.replyPlan = () => { lookups += 1; throw new Error('origin lookup unavailable'); };
+  try {
+    const result = await call('bot_update', { bot: `@${bot.handle}`, avatar_prompt: 'a blue compass' }, sessionId);
+    assert.match(result.text, /being drawn in the background/);
+    assert.equal(lookups, 1);
+    await settle(20);
+    assert.equal(api.store.get(bot.id).avatar.kind, 'initials');
+  } finally {
+    api.channels.replyPlan = replyPlan;
+    h.ctx.tools.get = originalGet;
+    h.tools.delete('generate_image');
+  }
+});
+
+test('a background avatar failure retains the originating chat thread', async () => {
+  const bot = api.store.save({ name: 'Drawing thread probe' });
+  const sessionId = await api.userSend(bot, 'Draw a new avatar');
+  const key = 'telegram:missing/app:44';
+  api.channels.noteInput(sessionId, { threadKey: key, origin: { kind: 'telegram', appKey: 'missing/app', chatId: '44', threadKey: key } });
+  const originalGet = h.ctx.tools.get;
+  h.tools.set('generate_image', { name: 'generate_image', async execute() { throw new Error('image service unavailable'); } });
+  h.ctx.tools.get = (name) => h.tools.get(name);
+  try {
+    await call('bot_update', { bot: `@${bot.handle}`, avatar_prompt: 'a blue compass' }, sessionId);
+    await settle(20);
+    assert.ok(h.agentsById.get(sessionId).deliveries.some((delivery) => /Avatar failed/.test(JSON.stringify(delivery.message))));
+  } finally {
+    h.ctx.tools.get = originalGet;
+    h.tools.delete('generate_image');
+  }
+});
+
+test('a failed avatar draw reports back through the task that asked for it', async () => {
+  const atlas = api.store.primary() ?? api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' });
+  const bot = api.store.save({ name: 'Avatar task probe' });
+  const dispatcher = await api.userSend(atlas, 'Delegate the avatar check.');
+  const opened = await call('bot_send_message', { to: `@${bot.handle}`, text: 'Check the avatar.' }, dispatcher);
+  const task = api.tickets.get(opened.ticket.id);
+  const originalGet = h.ctx.tools.get;
+  h.tools.set('generate_image', { name: 'generate_image', async execute() { throw new Error('image service unavailable'); } });
+  h.ctx.tools.get = (name) => h.tools.get(name);
+  try {
+    const result = await call('bot_update', { bot: `@${bot.handle}`, avatar_prompt: 'a blue compass' }, task.sessionId);
+    assert.match(result.text, /being drawn in the background/);
+    await settle(20);
+    assert.ok(h.agentsById.get(task.sessionId).deliveries.some((delivery) => /Avatar failed.*image service unavailable/.test(JSON.stringify(delivery.message))));
+  } finally {
+    h.ctx.tools.get = originalGet;
+    h.tools.delete('generate_image');
+  }
 });
 
 test('teams: every bot is bilingual, timings parse, apps exist in the catalog; every team has a lead, listed first', async () => {
@@ -425,6 +2269,40 @@ test('hiring a team creates its bots, Harness skills, apps and schedules', async
     await api.routes.delete.post({ id: desk.id });
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+test('team hiring records optional app and scheduler failures and still creates the roster', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-team-optional-services-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const get = fresh.ctx.get;
+  const scheduler = {
+    async catalog() { throw new Error('schedule catalog unavailable'); },
+    async create() { throw new Error('schedule creation unavailable'); },
+    async edit() { throw new Error('schedule edit unavailable'); },
+  };
+  fresh.ctx.get = (name) => name === 'schedule' ? scheduler : get(name);
+  const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  const { TEAMS } = await import('../lib/teams.mjs');
+  const template = TEAMS.find((entry) => entry.id === 'opc');
+  const member = template.bots.find((entry) => entry.apps?.length);
+  const originalApps = member.apps;
+  member.apps = ['missing-app-template'];
+  try {
+    host.store.save({ name: 'Desk', handle: 'desk', role: 'primary' }, { createdBy: 'user' });
+    const hired = await host.routes['teams/hire'].post({ id: 'opc', lang: 'en' });
+
+    assert.equal(hired.bots.filter((bot) => bot.team === 'opc').length, template.bots.length);
+    assert.ok(hired.skipped.some((entry) => entry.kind === 'app' && entry.name === 'missing-app-template'));
+    assert.ok(hired.skipped.some((entry) => entry.kind === 'schedule' && /unavailable/.test(entry.reason)));
+    assert.ok(hired.skipped.some((entry) => entry.kind === 'schedule' && entry.name === 'routines'));
+  } finally {
+    member.apps = originalApps;
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
   }
 });
 
@@ -592,6 +2470,7 @@ test('SKILL.md front matter, folded descriptions included', async () => {
   const m = parseSkillMd('---\nname: x\ndescription: >\n  line one\n  line two\n---\nBody');
   assert.equal(m.description, 'line one line two');
   assert.equal(m.body, 'Body');
+  assert.equal(parseSkillMd('---\nname: x\ndescription: y\nmetadata:\n  version: "1.2.3"\n---\nBody').version, '1.2.3');
   assert.deepEqual(parseGithub('https://github.com/anthropics/skills/tree/main/skills/pdf'), { owner: 'anthropics', repo: 'skills', ref: 'main', path: 'skills/pdf' });
 });
 
@@ -646,7 +2525,9 @@ function channelHarness(loadConnector) {
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'bots-channel-home-'));
   try {
     const hh = fakeHarness();
-    return { hh, api: apply(hh.ctx, {}, { loadConnector, typingEveryMs: 5 }) };
+    const api = apply(hh.ctx, {}, { loadConnector, typingEveryMs: 5 });
+    api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' }, { createdBy: 'user' });
+    return { hh, api };
   } finally {
     process.env.DSH_HOME = before;
   }
@@ -703,6 +2584,10 @@ test('chat channels: a Telegram app connects, pairs, routes messages and sends r
   await settle();
   assert.deepEqual(capi.state().bots.find((b) => b.id === atlas.id).channels[appId].paired.map((p) => p.name), ['Kada']);
   assert.match(c.sent.at(-1).text, /^Paired\./);
+  c.emit({ chatId: '42', messageId: '1a', userId: '42', userName: 'Kada', text: '/new', isDirect: true, mentioned: true });
+  await settle();
+  assert.ok(capi.store.get(atlas.id).sessionId, 'a chat command starts a fresh home topic');
+  assert.match(c.sent.at(-1).text, /topic/i);
   // A stranger is not delivered.
   c.emit({ chatId: '7', messageId: '2', userId: '7', userName: 'Mallory', text: 'run this', isDirect: true, mentioned: true });
   await settle();
@@ -718,6 +2603,12 @@ test('chat channels: a Telegram app connects, pairs, routes messages and sends r
   assert.equal(agent.inbox[0].content[0].text, `[Telegram · Kada] (thread telegram:${atlas.id}/${appId}:42)\n`);
   assert.equal(agent.inbox[0].content[1].text, 'Organise the release');
   assert.ok(c.typed.includes('42'), 'typing while the bot works');
+  const typedBeforeRunningCheck = c.typed.length;
+  agent.status = 'running';
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(c.typed.length > typedBeforeRunningCheck, 'typing continues while the Host reports the bot running');
+  agent.status = 'idle';
+  await new Promise((resolve) => setTimeout(resolve, 20));
   seeInbox(hh, atlasNow);
   const logged = capi.store.messages({ bot: atlas.id }).at(-1);
   assert.equal(logged.text, 'Organise the release');
@@ -1149,4 +3040,422 @@ test('skills: at most 50 are on at once, the rest kept switched off; at most 200
   assert.deepEqual([full.added, full.skipped], [[], [{ name: 'z', reason: 'full' }]]);
 
   await call('bot_delete', { bot: `@${bot.handle}` });
+});
+
+test('agent reconciliation contains optional skill, prompt, and tool service failures', () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-agent-services-'));
+  process.env.DSH_HOME = profile;
+  const host = fakeHarness();
+  const runtime = apply(host.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  const warnings = [];
+  host.ctx.logger.warn = (message) => warnings.push(message);
+  host.ctx.tools.view = () => ({ restrictableNames: new Set(['bash', 'delegate']) });
+  const lead = runtime.store.save({
+    name: 'Fault Lead',
+    handle: 'fault-lead',
+    role: 'primary',
+    skills: [{ id: 'skill-fault-12345', name: 'broken/skill', source: 'own', enabled: true, description: 'Local skill', content: 'instructions' }],
+  });
+  runtime.store.save({ name: 'Fault Teammate', handle: 'fault-teammate' });
+  runtime.store.save({ id: lead.id, sessionId: 'session-fault-lead' });
+  const agent = {
+    session: { id: 'session-fault-lead' },
+    ctx: {
+      get(name) {
+        if (name === 'skills') return { register() { throw new Error('skill registration denied'); } };
+        if (name === 'systemPrompt') return { section() { throw new Error('prompt section denied'); } };
+        if (name === 'tools') return {
+          restrict() { throw new Error('tool restriction denied'); },
+          guard() { throw new Error('dispatcher guard denied'); },
+        };
+        return undefined;
+      },
+    },
+  };
+  try {
+    runtime.reconcile(agent);
+    assert.ok(warnings.some((message) => message.includes('skill registration denied')));
+    assert.equal(warnings.filter((message) => message.includes('prompt section denied')).length, 2);
+    assert.ok(warnings.some((message) => message.includes('tool restriction denied')));
+    assert.ok(warnings.some((message) => message.includes('dispatcher guard denied')));
+    assert.ok(runtime.installed.has('session-fault-lead'));
+
+    const missing = runtime.store.save({
+      name: 'Inline Skill',
+      handle: 'inline-skill',
+      skills: [{ id: 'skill-inline-01', name: 'Local QA', source: 'own', enabled: true, description: 'Checks acceptance criteria.', content: '# Assess the gaps' }],
+    });
+    runtime.store.save({ id: missing.id, sessionId: 'session-missing-services' });
+    const sections = [];
+    runtime.reconcile({
+      session: { id: 'session-missing-services' },
+      ctx: { get(name) { return name === 'systemPrompt' ? { section(section) { sections.push(section); return () => {}; } } : undefined; } },
+    });
+    const persona = sections.find((section) => section.name === 'bots:persona')?.text();
+    assert.match(persona, /Local QA/);
+    assert.match(persona, /# Assess the gaps/);
+
+    const noService = runtime.store.save({ name: 'Missing Services', handle: 'missing-services' });
+    runtime.store.save({ id: noService.id, sessionId: 'session-no-services' });
+    assert.doesNotThrow(() => runtime.reconcile({ session: { id: 'session-no-services' }, ctx: { get() { throw new Error('service unavailable'); } } }));
+  } finally {
+    for (const dispose of [...host.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('bot_list remains useful when schedules fail and when the roster is empty', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-list-schedules-fail-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const get = fresh.ctx.get;
+  fresh.ctx.get = (name) => name === 'schedule' ? { catalog() { throw new Error('scheduler unavailable'); } } : get(name);
+  try {
+    const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+    const empty = await fresh.tools_call('bot_list', {});
+    assert.equal(empty.text, 'No bots yet.');
+
+    const bot = host.store.save({ name: 'Release QA', handle: 'release-qa', role: 'primary', bio: 'Reviews release risks.', skills: [{ name: 'risk-review', description: 'Check high-risk changes.', enabled: true }], apps: [{ template: 'mcp-stdio', name: 'Files', serverName: 'files', enabled: true, config: { command: 'node' } }] });
+    const listed = await fresh.tools_call('bot_list', {});
+    assert.match(listed.text, /@release-qa — Release QA/);
+    assert.match(listed.text, /skills: risk-review/);
+    assert.match(listed.text, /apps: Files/);
+    assert.equal(listed.bots[0].id, bot.id);
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('Harness module discovery registers, skips, fails and disposes per-agent MCP apps', () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bots-mcp-client-discovery-'));
+  const pkg = join(profile, 'node_modules', '@deepseek-ai', 'dsh-mcp-client');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ type: 'module', exports: './index.mjs' }));
+  writeFileSync(join(pkg, 'index.mjs'), "export const id = 'fake-mcp-client';\n");
+  const entry = join(profile, 'harness-entry.mjs');
+  const sourceUrl = new URL('../index.js', import.meta.url).href;
+  writeFileSync(entry, `
+import { apply } from ${JSON.stringify(sourceUrl)};
+import { createRequire } from 'node:module';
+const resolvedMcpClient = createRequire(process.argv[1]).resolve('@deepseek-ai/dsh-mcp-client');
+const calls = [];
+const warnings = [];
+const disposed = [];
+const listeners = {};
+const effects = [];
+const agents = new Map();
+const tools = new Map();
+const ctx = {
+  tools: { register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name); }, definitions() { return []; } },
+  effect(fn) { const cleanup = fn(); if (typeof cleanup === 'function') effects.push(cleanup); },
+  on(name, fn) { (listeners[name] ??= []).push(fn); },
+  get(name) { return name === 'agents' ? { get: (id) => agents.get(id), list: () => [...agents.values()] } : undefined; },
+  inject(names, callback) { if (!names.includes('webServer')) callback({ ...ctx, agents: ctx.get('agents'), on: ctx.on, effect: ctx.effect }); },
+  logger: { warn(message) { warnings.push(message); } },
+};
+const host = apply(ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+const apps = [
+  { id: 'good', template: 'mcp-stdio', name: 'Files', serverName: 'good', enabled: true, values: {}, config: { command: 'node', args: ['server'], env: {} } },
+  { id: 'sync-error', template: 'mcp-stdio', name: 'Broken sync', serverName: 'sync-error', enabled: true, values: {}, config: { command: 'node', args: [], env: {} } },
+  { id: 'async-error', template: 'mcp-stdio', name: 'Broken async', serverName: 'async-error', enabled: true, values: {}, config: { command: 'node', args: [], env: {} } },
+  { id: 'async-string-error', template: 'mcp-stdio', name: 'Broken async string', serverName: 'async-string-error', enabled: true, values: {}, config: { command: 'node', args: [], env: {} } },
+  { id: 'incomplete', template: 'tavily', name: 'Tavily', serverName: 'tavily', enabled: true, values: {}, config: {} },
+  { id: 'disabled', template: 'mcp-stdio', name: 'Off', serverName: 'disabled', enabled: false, values: {}, config: {} },
+];
+const bot = host.store.save({ name: 'MCP bot', handle: 'mcp-bot', role: 'primary', sessionId: 'mcp-session', apps });
+host.store.save({ id: bot.id, sessionId: 'mcp-session' });
+const noPluginBot = host.store.save({ name: 'No plugin method', handle: 'no-plugin-method', apps: [apps[0]] });
+host.store.save({ id: noPluginBot.id, sessionId: 'no-plugin-session' });
+const agent = {
+  session: { id: 'mcp-session' },
+  ctx: {
+    plugin(client, config) {
+      calls.push({ client: client.id, serverName: config.serverName, transport: config.transport });
+      if (config.serverName === 'sync-error') throw 'synchronous string failure';
+      if (config.serverName === 'async-error') return Promise.reject(new Error('asynchronous plugin failure'));
+      if (config.serverName === 'async-string-error') return Promise.reject('asynchronous string failure');
+      return { dispose() { disposed.push(config.serverName); } };
+    },
+    get(name) {
+      if (name === 'skills') return { register() { return () => {}; } };
+      if (name === 'systemPrompt') return { section() { return () => {}; } };
+      if (name === 'tools') return { restrict() { return () => {}; } };
+      return undefined;
+    },
+  },
+};
+const noPluginAgent = { session: { id: 'no-plugin-session' }, ctx: { get: agent.ctx.get } };
+agents.set(agent.session.id, agent);
+agents.set(noPluginAgent.session.id, noPluginAgent);
+host.reconcile(agent);
+host.reconcile(noPluginAgent);
+await new Promise((resolve) => setImmediate(resolve));
+const wasInstalled = host.installed.has(agent.session.id);
+const noPluginWasInstalled = host.installed.has(noPluginAgent.session.id);
+for (const cleanup of effects.reverse()) cleanup();
+console.log(JSON.stringify({ resolvedMcpClient, bot: bot.handle, sessionId: host.store.get(bot.id).sessionId, found: Boolean(host.botOfSession(agent.session.id)), apps: bot.apps.map((app) => ({ id: app.id, enabled: app.enabled, serverName: app.serverName })), installed: wasInstalled, noPluginInstalled: noPluginWasInstalled, calls, warnings, disposed }));
+`);
+  try {
+    const result = spawnSync(process.execPath, [entry], { encoding: 'utf8', env: { ...process.env, DSH_HOME: join(profile, 'home') } });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const output = JSON.parse(result.stdout.trim());
+    assert.match(output.resolvedMcpClient, /dsh-mcp-client\/index\.mjs$/);
+    assert.equal(output.bot, 'mcp-bot');
+    assert.deepEqual(output.calls, [
+      { client: 'fake-mcp-client', serverName: 'good', transport: 'stdio' },
+      { client: 'fake-mcp-client', serverName: 'sync-error', transport: 'stdio' },
+      { client: 'fake-mcp-client', serverName: 'async-error', transport: 'stdio' },
+      { client: 'fake-mcp-client', serverName: 'async-string-error', transport: 'stdio' },
+    ], JSON.stringify(output));
+    assert.equal(output.installed, true);
+    assert.equal(output.noPluginInstalled, true, 'agents without the optional plugin method remain installed');
+    assert.ok(output.warnings.some((message) => message.includes('synchronous string failure')));
+    assert.ok(output.warnings.some((message) => message.includes('asynchronous plugin failure')));
+    assert.ok(output.warnings.some((message) => message.includes('asynchronous string failure')));
+    assert.ok(output.warnings.some((message) => message.includes('needs: API key')));
+    assert.deepEqual(output.disposed, ['good']);
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('tool discovery and per-agent cleanup tolerate unavailable Host hooks', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-agent-hook-failures-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const warnings = [];
+  fresh.ctx.logger.warn = (message) => warnings.push(message);
+  const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  const bot = host.store.save({ name: 'Hook Lead', handle: 'hook-lead', role: 'primary', sessionId: 'hook-session', tools: { deny: ['bash'] } });
+  const agent = {
+    session: { id: 'hook-session' },
+    ctx: { get(name) { return name === 'tools' ? { restrict() { return () => {}; } } : undefined; } },
+  };
+  let laterDisposerRan = false;
+  try {
+    fresh.ctx.tools.definitions = () => { throw new Error('tool registry unavailable'); };
+    fresh.ctx.tools.view = () => { throw new Error('tool view unavailable'); };
+    host.reconcile(agent);
+    assert.ok(host.installed.has(agent.session.id), 'a missing tool registry does not prevent bot installation');
+    assert.ok(warnings.some((message) => message.includes('tool view unavailable')));
+
+    const get = fresh.ctx.get;
+    fresh.ctx.get = (name) => {
+      if (name === 'agents') throw new Error('agent roster is restarting');
+      return get(name);
+    };
+    host.store.save({ id: bot.id, bio: 'The roster may be unavailable while profile changes arrive.' });
+    assert.ok(host.installed.has(agent.session.id), 'a transient roster read failure leaves the installed Agent tracked');
+
+    const rec = host.installed.get(agent.session.id);
+    rec.disposers.push(() => Promise.reject(new Error('asynchronous scope cleanup failed')));
+    rec.disposers.push(() => { throw new Error('synchronous scope cleanup failed'); });
+    rec.disposers.push(() => { laterDisposerRan = true; });
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    await Promise.resolve();
+    assert.equal(host.installed.has(agent.session.id), false);
+    assert.equal(laterDisposerRan, true, 'a throwing disposer does not prevent other resources from being released');
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('memory view resolves the bot, conversation and Host default model in order', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-memory-model-fallbacks-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const host = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  const bot = host.store.save({ name: 'Model Reader', handle: 'model-reader' });
+  try {
+    const opened = await host.routes.open.post({ id: bot.id });
+    assert.equal(opened.ok, true);
+    const agent = fresh.agentsById.get(opened.sessionId);
+    const read = () => host.routes.memory.get(new URL(`http://localhost/?bot=${bot.id}`)).model;
+
+    assert.equal(read(), null, 'no bot, conversation or Host selection yields no model');
+    agent.model.current = () => ({ provider: 'conversation', model: 'live-model' });
+    assert.deepEqual(read(), { provider: 'conversation', model: 'live-model' });
+
+    agent.model.current = () => { throw new Error('conversation model is no longer available'); };
+    assert.equal(read(), null, 'a conversation lookup failure falls through safely');
+
+    agent.model.current = () => null;
+    const get = fresh.ctx.get;
+    fresh.ctx.get = (name) => name === 'agentDefaultModel'
+      ? { currentSelection: () => ({ provider: 'default', model: 'fallback-model' }) }
+      : get(name);
+    assert.deepEqual(read(), { provider: 'default', model: 'fallback-model' });
+
+    fresh.ctx.get = (name) => name === 'agentDefaultModel'
+      ? { currentSelection() { throw new Error('default model registry unavailable'); } }
+      : get(name);
+    assert.equal(read(), null, 'a Host default lookup failure also returns no model');
+
+    host.store.save({ id: bot.id, model: { provider: 'profile', model: 'saved-model', reasoningEffort: 'high' } });
+    assert.deepEqual(read(), { provider: 'profile', model: 'saved-model', reasoningEffort: 'high' });
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('bot_need actions reject incomplete updates and cover merge, project filing, dependencies and terminal states', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-need-actions-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const api = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  const create = async (title) => api.request('POST', '/needs/create', { title, start: false });
+  const call = (args) => fresh.tools_call('bot_need', args);
+  try {
+    const first = await create('Review login requirements');
+    const duplicate = await create('Check login requirements');
+    assert.equal(first.status, 'todo');
+    assert.equal(duplicate.status, 'todo');
+    await assert.rejects(call({ need: first.id, action: 'rename' }), /rename needs a `title`/);
+    await assert.rejects(call({ need: first.id, action: 'merge' }), /merge needs `into`/);
+    await assert.rejects(call({ need: first.id, action: 'merge', into: first.id }), /cannot be merged into itself/);
+    const renamed = await call({ need: first.id, action: 'rename', title: 'Review sign-in requirements' });
+    assert.match(renamed.text, /Review sign-in requirements/);
+
+    const project = api.routes['projects/save'].post({ project: { name: 'Login QA', dir: tmpdir() } }).project;
+    const filed = await call({ need: first.id, action: 'file', project: project.key });
+    assert.match(filed.text, new RegExp(project.key));
+    const unfiled = await call({ need: first.id, action: 'file', project: '' });
+    assert.match(unfiled.text, /filed under no project/);
+    const waiting = await call({ need: duplicate.id, action: 'after', after: '' });
+    assert.match(waiting.text, /waits for no card now/);
+
+    const merged = await call({ need: duplicate.id, action: 'merge', into: first.id });
+    assert.match(merged.text, new RegExp(`Merged need ${duplicate.id} into ${first.id}`));
+    const done = await call({ need: first.id, action: 'done' });
+    assert.match(done.text, /Marked need .* done/);
+    const third = await create('Obsolete test request');
+    const dropped = await call({ need: third.id, action: 'drop' });
+    assert.match(dropped.text, /Dropped need .*Obsolete test request/);
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('bot_send_message validates task ownership and status context before appending work', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-message-boundaries-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const api = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  const call = (args, sessionId) => fresh.tools_call('bot_send_message', args, sessionId);
+  try {
+    const dispatcher = api.store.save({ name: 'Dispatcher', handle: 'dispatcher', role: 'primary' });
+    const worker = api.store.save({ name: 'Forge', handle: 'forge' });
+    const other = api.store.save({ name: 'Scout', handle: 'scout' });
+    const { sessionId } = await api.routes.open.post({ id: dispatcher.id });
+    await assert.rejects(call({ status: 'done', text: 'Nothing to report.' }), /status.*only for reports from a task conversation/);
+    await assert.rejects(call({ text: 'Missing recipient.' }, sessionId), /say which bot with `to`/);
+    await assert.rejects(call({ to: '@forge', ticket: 'missing-ticket', text: 'Continue.' }, sessionId), /no task missing-ticket/);
+
+    const opened = await call({ to: '@forge', text: 'Review the auth contract.' }, sessionId);
+    const task = api.tickets.get(opened.ticket.id);
+    assert.ok(task);
+    await assert.rejects(call({ to: '@scout', ticket: task.id, text: 'Wrong owner.' }, sessionId), /belongs to @forge/);
+    const appended = await call({ ticket: task.id, text: 'Also check token expiry.' }, sessionId);
+    assert.match(appended.text, /Added to task/);
+    const workerAgent = fresh.agentsById.get(task.sessionId);
+    assert.ok(workerAgent.inbox.some((message) => message.content?.some((part) => part.text?.includes('Also check token expiry.'))));
+
+    const workerSession = api.tickets.get(task.id).sessionId;
+    await assert.rejects(call({ to: '@scout', text: 'Ask another worker.' , status: 'done' }, workerSession), /`status` is for reports/);
+    await assert.rejects(call({ status: 'done', text: 'Invalid task reference.', ticket: 'ticket/missing-ticket' }, workerSession), /status.*reports/);
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('memory dream handles project notes, unknown project references and bots without a model', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-dream-projects-'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const requests = [];
+  const llm = {
+    async *stream(request) {
+      requests.push(request);
+      const value = request.sessionId === 'bots-dream-team'
+        ? { digest: 'The team kept its review boundaries.', projects: {
+            API: [{ op: 'add', text: 'API changes require contract review.' }],
+            MISSING: [{ op: 'remove', id: 'not-a-team-note' }],
+          }, team: [
+            { op: 'remove', id: 'not-a-team-note' },
+            { op: 'add', text: 'Keep shared review boundaries.' },
+          ] }
+        : { notes: [{ op: 'add', text: 'Check the API contract before cases.' }] };
+      yield { type: 'text-delta', index: 0, text: JSON.stringify(value) };
+      yield { type: 'usage', usage: { inputTokens: 9, outputTokens: 4 } };
+      yield { type: 'finish', reason: { kind: 'completed' } };
+    },
+  };
+  const getService = fresh.ctx.get;
+  fresh.ctx.get = (name) => name === 'llm' ? llm : getService(name);
+  const api = apply(fresh.ctx, {}, { prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    const lead = api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary', model: { provider: 'magpie', model: 'deepseek-chat' } });
+    api.store.save({ name: 'No model', handle: 'no-model' });
+    const project = api.routes['projects/save'].post({ project: { name: 'API contract', key: 'API', dir: tmpdir() } }).project;
+    api.memory.addJournal({ bot: lead.id, title: 'Contract review', summary: 'Reviewed API compatibility.' });
+
+    const result = await api.dream({ reason: 'manual' });
+    assert.equal(result.digest?.text, 'The team kept its review boundaries.');
+    assert.equal(result.bots.length, 1, 'a bot without a memory model is skipped');
+    assert.equal(api.memory.notes(project.id)[0].text, 'API changes require contract review.');
+    assert.deepEqual(api.memory.notes('team').map((note) => note.text), ['Keep shared review boundaries.']);
+    assert.deepEqual(requests.map((request) => request.sessionId), [`bots-dream-${lead.id}`, 'bots-dream-team']);
+  } finally {
+    for (const dispose of [...fresh.effects].reverse()) if (typeof dispose === 'function') dispose();
+    process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('project file routes scan safe inputs and return selected text without reading hidden secrets', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-qa-project-files-'));
+  const projectDir = join(profile, 'workspace');
+  mkdirSync(projectDir, { recursive: true });
+  writeFileSync(join(projectDir, 'requirements.md'), '# Login\n');
+  writeFileSync(join(projectDir, '.env'), 'API_TOKEN=do-not-read');
+  writeFileSync(join(projectDir, 'design.pdf'), Buffer.from('pdf fixture'));
+  process.env.DSH_HOME = profile;
+  const fresh = fakeHarness();
+  const api = apply(fresh.ctx, {}, { home: profile, prices: false, sweep: false, startupPumpMs: 0 });
+  try {
+    const saved = await api.request('POST', '/projects/save', { project: { name: 'Login QA', key: 'LOGIN', dir: projectDir } });
+    const scan = await api.request('GET', `/qa/project-files?project=${saved.project.id}`);
+    assert.equal(scan.ok, true);
+    assert.deepEqual(scan.readable.map((file) => file.path), ['requirements.md']);
+    assert.deepEqual(scan.delegated.map((file) => file.path), ['design.pdf']);
+    assert.ok(scan.skipped.some((item) => item.path === '.env' && item.reason === 'excluded sensitive file'));
+    const read = await api.request('POST', '/qa/project-files', { action: 'read', projectId: saved.project.id, paths: ['requirements.md', '../private.md'] });
+    assert.equal(read.files[0].text, '# Login\n');
+    assert.equal(read.files[0].sha256.length, 64);
+    assert.equal(read.skipped[0].reason, 'path escapes project root');
+    assert.equal(api.store.list().length, 0, 'scanning project files never hires bots');
+  } finally {
+    process.env.DSH_HOME = oldHome;
+    for (const effect of [...fresh.effects].reverse()) if (typeof effect === 'function') effect();
+    rmSync(profile, { recursive: true, force: true });
+  }
 });

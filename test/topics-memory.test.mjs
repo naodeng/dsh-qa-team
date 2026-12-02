@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -190,6 +190,7 @@ const api = apply(h.ctx, {}, {
     return { text: `\`\`\`json\n${JSON.stringify(typeof reply === 'function' ? reply(req) : reply)}\n\`\`\``, usage: { inputTokens: 300, outputTokens: 60 } };
   },
 });
+api.store.save({ name: 'Atlas', handle: 'atlas', role: 'primary' }, { createdBy: 'user' });
 const call = (name, args, sessionId) => h.tools.get(name).execute(args, sessionId ? { agent: { session: { id: sessionId } } } : {});
 const route = (path, body) => (body === undefined ? api.routes[path].get(new URL(`http://x/?${new URLSearchParams(typeof body === 'object' ? body : {})}`)) : api.routes[path].post(body));
 const get = (path, q = {}) => api.routes[path].get(new URL(`http://x/?${new URLSearchParams(q)}`));
@@ -219,6 +220,95 @@ test('a task is tracked from its prompt to idle: usage rows, a task row, a memor
   const topic = api.topics.peek(atlas().id);
   assert.equal(topic.tasks, 1);
   assert.equal(topic.lastPrompt, 5000);
+});
+
+test('a failed task summary keeps the journal fallback and records a warning', async () => {
+  const oldHome = process.env.DSH_HOME;
+  const profile = mkdtempSync(join(tmpdir(), 'bots-task-reflection-failure-'));
+  process.env.DSH_HOME = profile;
+  const isolated = fakeHarness();
+  const warnings = [];
+  isolated.ctx.logger.warn = (line) => warnings.push(line);
+  const freshApi = apply(isolated.ctx, {}, {
+    prices: false,
+    sweep: false,
+    home: profile,
+    complete: async () => { throw new Error('summary service offline'); },
+  });
+  try {
+    freshApi.store.save({ name: 'Failure Probe', handle: 'failure-probe', role: 'primary' }, { createdBy: 'user' });
+    const bot = freshApi.store.find('failure-probe');
+    const sessionId = await freshApi.userSend(bot, 'Review the long analysis and preserve the result.');
+    await isolated.runTask(sessionId, { text: 'Review the long analysis and preserve the result.' });
+
+    assert.ok(warnings.some((line) => line.includes('summarizing a task of @failure-probe failed: summary service offline')));
+    assert.equal(freshApi.memory.journal({ bot: bot.id })[0].summary, freshApi.ledger.tasks()[0].title);
+    assert.equal(freshApi.ledger.tasks().length, 1, 'a failed memory call does not discard the completed task');
+  } finally {
+    freshApi.dispose?.();
+    if (oldHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = oldHome;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('session events keep usage alive through bad tool arguments, report failed turns, and isolate broken helpers', async () => {
+  const bot = atlas();
+  const { sessionId } = await api.routes.open.post({ id: bot.id });
+  const agent = h.agentsById.get(sessionId);
+  const logs = [];
+  const oldDebug = h.ctx.logger.debug;
+  const oldTurnEnd = api.channels.noteTurnEnd;
+  const oldRecord = api.ledger.record;
+  let seq = 700;
+  try {
+    h.ctx.logger.debug = (line) => logs.push(line);
+    h.emit('session/event', agent.session, {
+      type: 'user/message', seq: ++seq, time: Date.now(),
+      data: { id: 'event-probe-user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Check the deployment.' }] },
+    });
+    const circular = {};
+    circular.self = circular;
+    h.emit('session/event', agent.session, {
+      type: 'assistant/message', seq: ++seq, time: Date.now(),
+      data: { message: { content: [{ type: 'tool-call', name: 'custom_tool', args: circular }] }, usage: { inputTokens: 17, outputTokens: 4 } },
+    });
+    h.emit('session/event', agent.session, {
+      type: 'tool/result', seq: ++seq, time: Date.now(),
+      data: { content: [{ type: 'text', text: 'Deployment check complete.' }] },
+    });
+    h.emit('session/event', agent.session, {
+      type: 'compaction/summary', seq: ++seq, time: Date.now(),
+      data: { provider: 'magpie', model: 'auto/deepseek-flash', usage: { inputTokens: 70, outputTokens: 3 } },
+    });
+    assert.ok(api.ledger.calls().some((row) => row.s === sessionId && row.r === 'compaction'));
+    assert.ok(api.openTasks.get(sessionId).log.some((line) => line === '[tool] custom_tool '));
+    assert.ok(api.openTasks.get(sessionId).log.includes('[result] Deployment check complete.'));
+
+    h.emit('session/event', agent.session, {
+      type: 'turn/end', seq: ++seq, time: Date.now(),
+      data: { reason: { kind: 'error', error: { message: 'provider unavailable' } } },
+    });
+    const failure = api.store.messages({ bot: bot.id }).findLast((message) => message.error === 'provider unavailable');
+    assert.ok(failure);
+
+    api.channels.noteTurnEnd = () => { throw new Error('channel activity unavailable'); };
+    h.emit('session/event', agent.session, {
+      type: 'turn/end', seq: ++seq, time: Date.now(), data: { reason: { kind: 'completed' } },
+    });
+    api.channels.noteTurnEnd = oldTurnEnd;
+
+    api.ledger.record = () => { throw new Error('ledger is unavailable'); };
+    h.emit('session/event', agent.session, {
+      type: 'compaction/summary', seq: ++seq, time: Date.now(),
+      data: { provider: 'magpie', model: 'auto/deepseek-flash', usage: { inputTokens: 1 } },
+    });
+    assert.ok(logs.some((line) => /bots: usage: ledger is unavailable/.test(line)));
+  } finally {
+    api.channels.noteTurnEnd = oldTurnEnd;
+    api.ledger.record = oldRecord;
+    h.ctx.logger.debug = oldDebug;
+  }
 });
 
 test('memory holds for the topic (the prompt cache keeps working); a panel edit reaches the next task', async () => {
@@ -323,6 +413,109 @@ test('when a scheduled task cannot move, the bot stays in its topic', async () =
   assert.equal(api.topics.history(atlas().id)[0].sessionId, before);
 });
 
+test('a failed archive leaves the new topic active and records a warning', async () => {
+  const before = await api.userSend(atlas(), 'Start the first topic.');
+  const registry = h.ctx.get('workspaceRegistry');
+  const archive = registry.archiveSession;
+  const warn = h.ctx.logger.warn;
+  const warnings = [];
+  registry.archiveSession = async () => { throw new Error('workspace unavailable'); };
+  h.ctx.logger.warn = (line) => warnings.push(line);
+  try {
+    const next = await api.newTopic(atlas(), 'manual');
+    assert.notEqual(next, before);
+    assert.equal(atlas().sessionId, next);
+    assert.ok(warnings.some((line) => /archiving the last topic.*workspace unavailable/.test(line)));
+    assert.ok(!h.archived.includes(before), 'the failed archive is not reported as successful');
+  } finally {
+    registry.archiveSession = archive;
+    h.ctx.logger.warn = warn;
+  }
+});
+
+test('a failed new-session creation restores the bot to its previous conversation', async () => {
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'bots-topic-create-failure-'));
+  const oldHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = isolatedHome;
+  const isolated = fakeHarness();
+  const isolatedApi = apply(isolated.ctx, {}, { prices: false, sweep: false, home: isolatedHome, startupPumpMs: 0 });
+  try {
+    const bot = isolatedApi.store.save({ name: 'Topic Bot', handle: 'topic-bot', role: 'primary' }, { createdBy: 'user' });
+    const previous = await isolatedApi.newTopic(bot);
+    const controller = isolated.ctx.get('sessionController');
+    const create = controller.create;
+    controller.create = async () => { throw new Error('session store full'); };
+    await assert.rejects(isolatedApi.newTopic(isolatedApi.store.get(bot.id)), /session store full/);
+    assert.equal(isolatedApi.store.get(bot.id).sessionId, previous);
+    controller.create = create;
+  } finally {
+    isolatedApi.dispose?.();
+    if (oldHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = oldHome;
+    rmSync(isolatedHome, { recursive: true, force: true });
+  }
+});
+
+test('automatic topic rotation failure warns and delivers into the current conversation', async () => {
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'bots-auto-topic-failure-'));
+  const oldHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = isolatedHome;
+  const isolated = fakeHarness();
+  const warnings = [];
+  isolated.ctx.logger.warn = (line) => warnings.push(line);
+  const isolatedApi = apply(isolated.ctx, {}, { prices: false, sweep: false, home: isolatedHome, startupPumpMs: 0 });
+  try {
+    const bot = isolatedApi.store.save({ name: 'Topic Bot', handle: 'topic-bot', role: 'primary' }, { createdBy: 'user' });
+    const previous = await isolatedApi.newTopic(bot);
+    await isolatedApi.userSend(bot, 'Start a conversation.');
+    const topic = isolatedApi.topics.peek(bot.id);
+    topic.tasks = 1;
+    topic.lastActiveAt = Date.now() - 7 * 3_600_000;
+    const controller = isolated.ctx.get('sessionController');
+    controller.create = async () => { throw new Error('session store full'); };
+
+    const sent = await isolatedApi.userSend(isolatedApi.store.get(bot.id), 'Continue in the current conversation.');
+
+    assert.equal(sent, previous);
+    assert.equal(isolated.agentsById.get(previous).inbox.at(-1).content.at(-1).text, 'Continue in the current conversation.');
+    assert.ok(warnings.some((line) => /new topic for @topic-bot: session store full/.test(line)));
+  } finally {
+    isolatedApi.dispose?.();
+    if (oldHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = oldHome;
+    rmSync(isolatedHome, { recursive: true, force: true });
+  }
+});
+
+test('new-session title and model setup failures do not block the conversation', async () => {
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'bots-topic-setup-fallback-'));
+  const oldHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = isolatedHome;
+  const isolated = fakeHarness();
+  const isolatedApi = apply(isolated.ctx, {}, { prices: false, sweep: false, home: isolatedHome, startupPumpMs: 0 });
+  try {
+    const bot = isolatedApi.store.save({ name: 'Model Bot', handle: 'model-bot', role: 'primary', model: { provider: 'magpie', model: 'auto/deepseek-flash' } }, { createdBy: 'user' });
+    const previous = await isolatedApi.newTopic(bot);
+    const controller = isolated.ctx.get('sessionController');
+    const create = controller.create;
+    controller.create = async (input) => {
+      const result = await create(input);
+      isolated.agentsById.get(result.sessionId).model.select = () => { throw new Error('model unavailable'); };
+      return result;
+    };
+    const get = isolated.ctx.get;
+    isolated.ctx.get = (name) => name === 'sessionTitle' ? { rename() { throw new Error('title unavailable'); } } : get(name);
+    const next = await isolatedApi.newTopic(isolatedApi.store.get(bot.id));
+    assert.notEqual(next, previous);
+    assert.equal(isolatedApi.store.get(bot.id).sessionId, next);
+  } finally {
+    isolatedApi.dispose?.();
+    if (oldHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = oldHome;
+    rmSync(isolatedHome, { recursive: true, force: true });
+  }
+});
+
 test('a scheduled run is a task titled after its schedule', async () => {
   await get('schedules', { bot: atlas().id });
   const sid = atlas().sessionId;
@@ -334,6 +527,19 @@ test('a scheduled run is a task titled after its schedule', async () => {
   assert.equal(t.title, 'Morning brief');
   const r = get('usage', { range: '7d' });
   assert.deepEqual(r.schedules.map((s) => s.title), ['Morning brief']);
+});
+
+test('a malformed schedule reminder prompt falls back to its first line as the task title', async () => {
+  const sessionId = await api.userSend(atlas(), 'Warm up the conversation.');
+  const text = [
+    '[SCHEDULE REMINDER]',
+    'This is a scheduled message from the user',
+    'schedule_id_json: "unknown-schedule"',
+    'occurrence_at: 2026-11-27T01:00:00Z',
+    'reminder_prompt_json: "bad\\q"',
+  ].join('\n');
+  await h.runTask(sessionId, { kind: 'schedule', text });
+  assert.equal(api.ledger.tasks().at(-1).title, '[SCHEDULE REMINDER]');
 });
 
 test('a running bot is not cut; a long quiet starts a new topic before the next message', async () => {
@@ -494,6 +700,40 @@ test('custom endpoints are saved as Harness provider routes with their key in th
   assert.equal(atlas().model, null, 'a bot on a removed endpoint goes back to the default');
 });
 
+test('testing a saved custom endpoint uses its saved address and tolerates an unavailable credential', async () => {
+  const oldFetch = globalThis.fetch;
+  const credentials = h.ctx.get('credentials');
+  const oldResolve = credentials.resolve;
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, headers: init.headers });
+    return { ok: true, async json() { return { data: [{ id: 'saved-model' }] }; } };
+  };
+  try {
+    await route('models/custom/save', {
+      name: 'Route Probe', api: 'openai-responses', baseURL: 'https://saved.example/v1', key: 'stored-route-key', models: ['saved-model'],
+    });
+    const result = await route('models/custom/test', {
+      route: 'bots-route-probe', api: 'anthropic-messages', baseURL: 'https://untrusted.example/v1',
+    });
+    assert.deepEqual(result.models, [{ id: 'saved-model' }]);
+    assert.deepEqual(requests[0], {
+      url: 'https://saved.example/v1/models',
+      headers: { accept: 'application/json', authorization: 'Bearer stored-route-key' },
+    });
+
+    credentials.resolve = async () => { throw new Error('credential store is unavailable'); };
+    const withoutKey = await route('models/custom/test', { route: 'bots-route-probe' });
+    assert.deepEqual(withoutKey.models, [{ id: 'saved-model' }]);
+    assert.equal(requests[1].url, 'https://saved.example/v1/models');
+    assert.equal('authorization' in requests[1].headers, false);
+  } finally {
+    credentials.resolve = oldResolve;
+    globalThis.fetch = oldFetch;
+    await route('models/custom/delete', { route: 'bots-route-probe' });
+  }
+});
+
 test('the Codex CLI login becomes the openai-codex route and is kept in sync', async () => {
   mkdirSync(join(home, '.codex'), { recursive: true });
   const file = join(home, '.codex', 'auth.json');
@@ -510,6 +750,10 @@ test('the Codex CLI login becomes the openai-codex route and is kept in sync', a
   await h.ctx.get('credentials').modifyRecord('llm-pi-ai/openai-codex', async (cur) => ({ kind: 'grant', payload: { ...cur.payload, refresh: 'r2', access: jwt({ exp: 2_100_000_000 }), expires: 2_100_000_000_000 } }));
   await wait(700);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).tokens.refresh_token, 'r2');
+  await h.ctx.get('credentials').deleteRecord('llm-pi-ai/openai-codex');
+  h.emit('credentials/record-updated', 'llm-pi-ai/openai-codex');
+  await wait(700);
+  assert.equal(h.records.get('llm-pi-ai/openai-codex').payload.refresh, 'r2', 'a missing Harness grant is restored from the signed-in Codex CLI');
   await route('models/login/disconnect', { id: 'codex' });
   assert.equal(h.piSettings.providers['openai-codex'], undefined);
   assert.equal(h.records.has('llm-pi-ai/openai-codex'), false);

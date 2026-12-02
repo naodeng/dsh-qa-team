@@ -1,6 +1,6 @@
 - insert:
     - id: bots
-      name: '@kadaliao/dsh-bots'
+      name: 'dsh-qa-team'
       config:
         enabled: true
         # Shared workspace. Defaults to ~/.dsh/bots/workspace.

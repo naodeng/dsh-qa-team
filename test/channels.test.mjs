@@ -1,28 +1,40 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   CODE_TTL_MS,
+  CHANNEL_KINDS,
+  CHANNEL_LABELS,
   PRIVATE_TEXT,
   SECRET_MASK,
   askNoticeText,
   channelEntry,
   channelIssue,
+  credentialsOf,
   contextText,
   createChannels,
   hintOf,
+  isGreeting,
+  loadConnector,
   maskBot,
   newPairingCode,
+  newTopicText,
   pairingCandidate,
   redact,
   routeMessage,
   sourceHeader,
   splitText,
+  threadNote,
+  threadRootOf,
+  topicCommand,
+  tokenOf,
+  turnFailedText,
   toPlainText,
   unmaskApps,
+  welcomeText,
 } from '../lib/channels.mjs';
 import { catalog } from '../lib/apps.mjs';
 
@@ -122,6 +134,92 @@ test('pairing codes, the code a message offers, routing and the source header', 
   assert.equal(hintOf('Another program is using this bot token (Telegram answered 409 Conflict).'), 'conflict');
 });
 
+test('channel utilities cover missing values, bilingual notices, and connector loading', async () => {
+  assert.deepEqual(CHANNEL_KINDS, ['telegram', 'discord', 'feishu', 'slack', 'github']);
+  assert.deepEqual(CHANNEL_LABELS, { telegram: 'Telegram', discord: 'Discord', feishu: 'Feishu', slack: 'Slack', github: 'GitHub' });
+  for (const kind of CHANNEL_KINDS) assert.equal((await loadConnector(kind)).kind, kind);
+  await assert.rejects(loadConnector('unknown'), /no connector/);
+
+  const entries = catalog();
+  assert.equal(channelEntry(null, entries), null);
+  assert.equal(channelEntry({ template: 'telegram' }, null), null);
+  assert.equal(channelEntry({ template: 'tavily' }, entries), null);
+  assert.equal(tokenOf(null, null), '');
+  assert.equal(tokenOf({ values: {} }, { fields: [{ key: 'description', kind: 'text' }] }), '');
+  const telegram = entries.find((entry) => entry.id === 'telegram');
+  assert.equal(tokenOf(null, telegram), '');
+  assert.equal(tokenOf({ values: { token: 12 } }, telegram), '');
+  assert.deepEqual(credentialsOf({ values: { token: ' secret ', extra: '', numeric: 7 } }, { fields: [{ key: 'token', kind: 'secret' }, { key: 'extra' }, { key: 'numeric' }] }), { values: { token: 'secret' }, secrets: ['secret'] });
+  assert.deepEqual(credentialsOf(null, null), { values: {}, secrets: [] });
+  assert.equal(channelIssue(null, { name: { en: 'Chat' }, fields: [{ key: 'token', label: { en: 'Token' }, required: true }] }), 'Chat needs: Token');
+  assert.equal(channelIssue({ values: { token: ' 	 ' } }, { name: { en: 'Chat' }, fields: [{ key: 'token', label: { en: 'Token' }, required: true }] }), 'Chat needs: Token');
+  assert.equal(channelIssue({ values: { token: 'ok' } }, { fields: [{ key: 'token', required: false }] }), '');
+  assert.equal(channelIssue(null, null), '');
+  assert.strictEqual(maskBot(null, entries), null);
+  const invalidApps = { id: 'empty', apps: 'not an array' };
+  assert.strictEqual(maskBot(invalidApps, entries), invalidApps);
+  const noSecret = { id: 'b', apps: [{ id: 'a', template: 'telegram', values: { token: '' } }] };
+  assert.strictEqual(maskBot(noSecret, entries), noSecret);
+  const emptyChannel = { apps: [{ id: 'plain', template: 'plain' }] };
+  assert.strictEqual(maskBot(emptyChannel, [{ id: 'plain', kind: 'channel' }]), emptyChannel);
+  const textChannel = { apps: [{ id: 'plain', template: 'plain' }] };
+  assert.strictEqual(maskBot(textChannel, [{ id: 'plain', kind: 'channel', fields: [{ kind: 'text', key: 'label' }] }]), textChannel);
+  assert.strictEqual(unmaskApps(null, [], entries), null);
+  assert.equal(unmaskApps([{ id: 'new', template: 'telegram', values: { token: SECRET_MASK } }], null, entries)[0].values.token, undefined);
+  assert.deepEqual(unmaskApps([{ id: 'empty', template: 'plain', values: {} }], null, [{ id: 'plain', kind: 'channel' }])[0].values, {});
+
+  assert.equal(redact(null), '');
+  assert.equal(redact('keep', ['short']), 'keep');
+  assert.equal(splitText(null, Number.NaN).length, 0);
+  assert.deepEqual(splitText(`${'A'.repeat(30)}\n${'B'.repeat(30)}`, 40), ['A'.repeat(30), 'B'.repeat(30)]);
+  assert.deepEqual(splitText(`${'A'.repeat(20)} ${'B'.repeat(20)}`, 25), ['A'.repeat(20), 'B'.repeat(20)]);
+  assert.equal(splitText('x'.repeat(40), 2).every((part) => part.length <= 16), true);
+  assert.equal(toPlainText(null), '');
+  assert.equal(toPlainText('~~~txt\ninside\n~~~'), 'inside');
+  assert.equal(newPairingCode(() => 0), 'AAAAAA');
+  assert.equal(pairingCandidate('bad-code'), '');
+  assert.equal(pairingCandidate(null), '');
+  assert.equal(isGreeting(null), false);
+  assert.equal(isGreeting('/help@team_bot'), true);
+  assert.deepEqual(routeMessage(null, { id: 'owner' }, null), { bot: { id: 'owner' }, text: '' });
+  assert.equal(threadRootOf('slack', { messageId: 0, isDirect: false }), '0');
+  assert.equal(threadRootOf('telegram', { messageId: '1', isDirect: false }), '');
+  assert.equal(threadRootOf('discord', { threadId: ' ', messageId: '2', isDirect: true }), '');
+  assert.equal(threadRootOf('slack', { isDirect: false, messageId: null }), '');
+  assert.equal(threadNote(''), '');
+  assert.equal(threadNote('thread-1'), ' (thread thread-1)');
+  assert.equal(sourceHeader('unknown', { source: '[]', userName: '  ', chatTitle: '  ' }), '[unknown · someone]');
+  assert.equal(contextText('unknown', 'not an array'), '');
+  assert.equal(contextText('unknown', [{ kind: 'root', text: '  ', who: '' }]), '');
+  assert.equal(contextText('unknown', [{ kind: 'root', text: null }]), '');
+  assert.match(contextText('unknown', [{ kind: 'root', text: 'context' }]), /read from unknown/);
+
+  const zh = { id: 'zh', name: '分析师', handle: 'qa' };
+  const en = { id: 'en', name: 'Analyst', handle: 'analyst' };
+  assert.match(welcomeText(zh, [zh, ...Array.from({ length: 8 }, (_, i) => ({ id: String(i), handle: `h${i}` }))], { paired: true }), /^配对成功。/);
+  assert.match(welcomeText(zh, [zh]), /交给 分析师/);
+  assert.equal(welcomeText(en, [en]), 'What you send here goes to Analyst (@analyst).');
+  assert.equal(welcomeText({ id: 'blank', name: null, handle: 'blank', persona: null }, null), 'What you send here goes to null (@blank).');
+  assert.match(newTopicText(zh), /^已开始新话题/);
+  assert.match(newTopicText(en), /^New topic:/);
+  assert.deepEqual(topicCommand('/clear@qa continue'), { rest: 'continue' });
+  assert.equal(topicCommand('please /new'), null);
+  assert.equal(topicCommand(null), null);
+  assert.equal(turnFailedText(zh, ' ', { asked: false }), '没能做完：调用模型失败（error）。稍后回一句“继续”。');
+  assert.equal(turnFailedText(zh, null), '没能回复：调用模型失败（error）。稍后再发一次。');
+  assert.match(turnFailedText(en, 'network', { asked: false }), /Say "continue"/);
+  assert.match(turnFailedText(en, null), /Couldn't reply:/);
+  assert.equal(hintOf('temporary network error'), '');
+  assert.equal(hintOf(null), '');
+  assert.match(askNoticeText(en, [{ header: 'Setup', question: 'Choose?', options: [{ label: 'One' }] }]), /Setup: Choose\?\n- One/);
+  assert.match(askNoticeText(zh, [{ question: 'Which?' }], { approval: { display: { en: 'approve this' } } }), /approve this/);
+  assert.match(askNoticeText(zh, [{ question: 'Choose one?' }]), /等你回答/);
+  assert.match(askNoticeText(en, [{ question: 'Approve the task?' }], { approval: {} }), /Approve the task\?/);
+  assert.match(askNoticeText(en, [], { approval: {} }), /waiting for your approval/);
+  assert.match(askNoticeText(en, undefined), /waiting for your answer/);
+  assert.match(askNoticeText(zh, undefined), /等你回答/);
+});
+
 // --- the hub ------------------------------------------------------------------------------
 
 /** A stand-in connector module that records what the hub asks of it. */
@@ -165,7 +263,7 @@ function fakeConnectors() {
   return { made, plan, load: async (kind) => module(kind), live: () => made.filter((c) => !c.stopped) };
 }
 
-function setup({ clock = { t: 1_000_000 } } = {}) {
+function setup({ clock = { t: 1_000_000 }, retryMs = 5 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bots-channels-'));
   const entries = catalog();
   const roster = [
@@ -188,7 +286,7 @@ function setup({ clock = { t: 1_000_000 } } = {}) {
     log: (line) => logs.push(line),
     now: () => clock.t,
     typingEveryMs: 10_000,
-    retryMs: 5,
+    retryMs,
   };
   const hub = createChannels(deps);
   return { hub, roster, delivered, logs, fakes, clock, deps, dir };
@@ -461,13 +559,13 @@ test('one token runs in one place; bad tokens stay down, other failures retry', 
   assert.equal(t.hub.view(t.roster[0]).tg.state, 'connected');
   await t.hub.stopAll();
 
-  const u = setup();
+  const u = setup({ retryMs: 1000 });
   u.fakes.plan.fail = new Error('socket hang up');
   u.hub.sync();
   await flush();
   view = u.hub.view(u.roster[0]).tg;
   assert.equal(view.state, 'error');
-  await new Promise((r) => setTimeout(r, 40));
+  await new Promise((r) => setTimeout(r, 1010));
   await flush();
   assert.equal(u.fakes.made.length, 2, 'retried with a fresh connector');
   assert.equal(u.hub.view(u.roster[0]).tg.state, 'connected');
@@ -488,6 +586,299 @@ test('a connector that fails to load says so; the token never reaches logs or vi
   assert.match(view.detail, /Telegram support could not load/);
   await hub.stopAll();
   assert.equal(JSON.stringify(s.logs).includes(TOKEN), false);
+});
+
+test('connector lifecycle handles constructor errors, stale starts, memo, account changes, and stop failures', async () => {
+  const s = setup();
+  const brokenConstructor = createChannels({ ...s.deps, loadConnector: async () => ({ createConnector() { throw new Error('constructor failed'); } }) });
+  brokenConstructor.sync();
+  await flush();
+  assert.match(brokenConstructor.view(s.roster[0]).tg.detail, /constructor failed/);
+  await brokenConstructor.stopAll();
+
+  let completeStart;
+  let stopCalls = 0;
+  const stale = createChannels({ ...s.deps, loadConnector: async () => ({ createConnector: () => ({ start: () => new Promise((resolve) => { completeStart = resolve; }), stop: () => { stopCalls += 1; } }) }) });
+  stale.sync();
+  await flush();
+  await stale.stopAll();
+  assert.equal(stopCalls, 1);
+  completeStart({ id: 'late' });
+  await flush();
+  assert.equal(stopCalls, 2, 'a connection that finishes after stopAll is stopped again');
+
+  const pairedChannel = await paired();
+  assert.deepEqual(pairedChannel.fakes.made[0].opts.memo.read(), {}, 'an absent connector memo starts empty');
+  pairedChannel.fakes.made[0].opts.memo.write({ cursor: 'issue-7' });
+  assert.deepEqual(pairedChannel.fakes.made[0].opts.memo.read(), { cursor: 'issue-7' });
+  pairedChannel.fakes.made[0].opts.memo.write({ toJSON() { throw null; } });
+  assert.ok(pairedChannel.logs.some((line) => line.includes('could not save pairings: null')));
+  pairedChannel.fakes.made[0].opts.memo.write({ cursor: 'recovered' });
+  pairedChannel.deps.onSent = () => { throw new Error('timeline closed'); };
+  pairedChannel.c.send = async () => ({ ids: ['sent-1'] });
+  pairedChannel.hub.noteInput('send-session', { threadKey: 'telegram:atlas/tg:42' });
+  pairedChannel.hub.noteReply('send-session', 'reply with id', 'tag-1');
+  await flush();
+  pairedChannel.c.stop = async () => { throw new Error('stop failed'); };
+  await pairedChannel.hub.stopAll();
+  assert.ok(pairedChannel.logs.some((line) => /stopping telegram: stop failed/.test(line)));
+  pairedChannel.deps.log = () => { throw new Error('logger is unavailable'); };
+  assert.doesNotThrow(() => pairedChannel.c.opts.log('diagnostic'));
+
+  const first = await paired();
+  first.c.emit(dm('persist message'));
+  await flush();
+  await first.hub.stopAll();
+  const reconnected = createChannels({
+    ...first.deps,
+    loadConnector: async () => ({
+      TEXT_LIMIT: 0,
+      links() { throw new Error('link unavailable'); },
+      createConnector: () => ({ start: async () => ({ id: 'different-account', username: 'replacement_bot' }), stop: async () => {}, send: async () => {}, typing: async () => {} }),
+    }),
+  });
+  reconnected.sync();
+  await flush();
+  const persisted = JSON.parse(readFileSync(first.deps.file, 'utf8')).channels['atlas/tg'];
+  assert.equal(persisted.paired[0].chatId, undefined);
+  assert.equal(persisted.seen, undefined);
+  assert.equal(reconnected.view(first.roster[0]).tg.account.username, 'replacement_bot');
+  await reconnected.stopAll();
+});
+
+test('pairing updates the saved contact, and an existing person can confirm a renewed code', async () => {
+  const s = await paired();
+  s.c.emit(dm('new message', { userId: '42', chatId: 'new-private-chat', userName: 'Kada Updated' }));
+  await flush();
+  let pairedRecord = JSON.parse(readFileSync(s.deps.file, 'utf8')).channels['atlas/tg'].paired[0];
+  assert.deepEqual([pairedRecord.chatId, pairedRecord.name], ['new-private-chat', 'Kada Updated']);
+  const renewed = s.hub.newCode('atlas', 'tg');
+  s.c.emit(dm(renewed.code, { userId: '42', chatId: 'new-private-chat', userName: 'Kada Updated' }));
+  await flush();
+  assert.equal(s.hub.view(s.roster[0]).tg.code, null);
+  assert.ok(s.c.sent.some((part) => /Paired\./.test(part.text)));
+  await s.hub.stopAll();
+});
+
+test('channel persistence errors are logged without interrupting pairing', async () => {
+  const s = setup();
+  s.hub.sync();
+  await flush();
+  const blocker = join(s.dir, 'file-in-place-of-folder');
+  writeFileSync(blocker, 'not a directory');
+  s.deps.file = join(blocker, 'channels.json');
+  s.c = s.fakes.made[0];
+  s.c.emit(dm(s.hub.view(s.roster[0]).tg.code.code));
+  await flush();
+  assert.equal(s.hub.view(s.roster[0]).tg.paired.length, 1);
+  assert.ok(s.logs.some((line) => line.includes('could not save pairings')));
+  await s.hub.stopAll();
+});
+
+test('inbound routing, issue filing, and home delivery failures fall back safely', async () => {
+  const s = await paired();
+  s.deps.subscribers = () => { throw new Error('ticket index unavailable'); };
+  s.deps.cardRoute = () => { throw new Error('card index unavailable'); };
+  s.deps.fileIssue = async () => { throw new Error('board unavailable'); };
+  s.c.emit(dm('new issue from chat', { issue: { number: 17, title: 'Login is blocked' } }));
+  await flush();
+  assert.equal(s.delivered.at(-1).body, 'new issue from chat');
+  assert.ok(s.logs.some((line) => line.includes('issue 42#17 was not filed on the board: board unavailable')));
+
+  s.deps.deliver = async () => { throw new Error('model service unavailable'); };
+  s.c.emit(dm('please try this too'));
+  await flush();
+  assert.ok(s.logs.some((line) => line.includes('could not hand a telegram message to @atlas')));
+  assert.ok(s.c.sent.some((part) => part.text.includes('Could not reach Atlas: model service unavailable')));
+
+  let ticketMeta;
+  s.deps.cardRoute = () => ({ ticket: { id: 't-card-1' }, need: { id: 'n-card-1' } });
+  s.deps.fileIssue = async () => 'n-issue-1';
+  s.deps.toTickets = async (_tickets, _message, meta) => { ticketMeta = meta; return undefined; };
+  s.c.emit(dm('OPC-1 check status', { issue: { number: 18, title: 'New report' } }));
+  await flush();
+  assert.deepEqual([ticketMeta.card.ticket.id, ticketMeta.issueCard], ['t-card-1', 'n-issue-1']);
+
+  s.deps.cardRoute = undefined;
+  s.deps.toTickets = undefined;
+  s.deps.deliver = async () => ({ skipped: true });
+  const count = s.delivered.length;
+  s.c.emit(dm('duplicate delivery'));
+  s.c.emit(dm('message without an id', { messageId: null }));
+  s.c.emit(dm('@atlas'));
+  await flush();
+  assert.equal(s.delivered.length, count);
+  await s.hub.stopAll();
+});
+
+test('missing owners and incomplete events do not start work', async () => {
+  const s = await paired();
+  const before = s.delivered.length;
+  s.c.emit({});
+  s.c.emit({ chatId: '', userId: '42', text: 'missing chat' });
+  s.c.emit({ chatId: '42', userId: '', text: 'missing user' });
+  s.c.emit({ chatId: '42', userId: '42', text: '   ' });
+  await flush();
+  assert.equal(s.delivered.length, before);
+  s.roster.splice(0, 1);
+  s.c.emit(dm('owner was removed'));
+  await flush();
+  assert.equal(s.delivered.length, before);
+  await s.hub.stopAll();
+});
+
+test('vouched GitHub channels use repository access instead of pairings', async () => {
+  const s = setup();
+  const owner = s.roster[0];
+  owner.apps = [{ id: 'gh', template: 'github-issues', enabled: true, values: { token: 'github-token-value', repos: 'naodeng/dsh-qa-team', label: ' ' } }];
+  let connector;
+  const hub = createChannels({
+    ...s.deps,
+    loadConnector: async () => ({
+      VOUCHED: true,
+      links: () => ({ link: 'https://github.com/naodeng/dsh-qa-team/issues', invite: 'https://github.com/apps/dsh-qa-team' }),
+      createConnector: (opts) => (connector = { opts, start: async () => ({ id: 'gh-app', username: 'qa-bot', name: 'QA Bot' }), stop: async () => {}, send: async () => {}, typing: async () => {} }),
+    }),
+  });
+  hub.sync();
+  await flush();
+  const view = hub.view(owner).gh;
+  assert.equal(view.vouched, true);
+  assert.equal(view.watching.label, 'bots');
+  assert.equal(view.link, 'https://github.com/naodeng/dsh-qa-team/issues');
+  assert.equal(view.invite, 'https://github.com/apps/dsh-qa-team');
+  assert.deepEqual(view.paired, []);
+  connector.opts.onMessage({ chatId: 'repo-naodeng-dsh-qa-team', userId: 'outsider', userName: 'Guest', text: 'ignored', isDirect: true, mentioned: true, messageId: '1' });
+  connector.opts.onMessage({ chatId: 'repo-naodeng-dsh-qa-team', userId: 'member', userName: 'Maintainer', text: 'review this issue', isDirect: true, mentioned: true, trusted: true, messageId: '2' });
+  await flush();
+  assert.deepEqual(s.delivered.map((item) => item.body), ['review this issue']);
+  assert.equal(hub.view(owner).gh.ignored.count, 1);
+  const thread = 'github:atlas/gh:repo-naodeng-dsh-qa-team';
+  assert.equal(hub.resolveReply('later-session', { thread }).threadKey, thread, 'vouched channels can be resolved without a pairing');
+  await hub.stopAll();
+});
+
+test('thread lookup and retarget helpers cover known, unknown, and failing references', async () => {
+  const s = await paired();
+  const key = 'telegram:atlas/tg:42';
+  assert.equal(s.hub.threadInfo(key), undefined);
+  s.c.emit(dm('remember this thread'));
+  await flush();
+  assert.equal(s.hub.threadInfo(key).who, 'Kada');
+  s.hub.noteUserMessage('null-claim', s.roster[0], 'user', null, { id: 'not-the-message' });
+  const posted = s.hub.post({ thread: key }, 'external reply', { replyTo: 'message-7', tag: 'post-tag' });
+  assert.equal(posted.kind, 'telegram');
+  await flush();
+  assert.deepEqual(s.c.sent.at(-1), { chatId: '42', text: 'external reply', replyTo: 'message-7' });
+  s.hub.noteInput('retarget-session', { threadKey: key });
+  const retargeted = s.hub.retarget('retarget-session', key, 'telegram:atlas/tg:43', { who: 'Kada elsewhere' });
+  assert.equal(retargeted.threadKey, 'telegram:atlas/tg:43');
+  assert.equal(s.hub.current('retarget-session')[0].who, 'Kada elsewhere');
+  assert.equal(s.hub.retarget('retarget-session', 'telegram:atlas/tg:missing', key), null);
+
+  s.deps.ticketThread = () => { throw new Error('ticket index failed'); };
+  assert.equal(s.hub.post({ ticket: 'ticket-1' }, 'reply'), null);
+  s.deps.knownThread = () => { throw new Error('thread index failed'); };
+  assert.equal(s.hub.post({ thread: 'telegram:atlas/tg:unknown' }, 'reply'), null);
+  assert.equal(s.hub.post({ thread: 'panel:session:topic' }, 'reply'), null);
+  assert.equal(s.hub.post({ thread: key }, '   '), null);
+  assert.throws(() => s.hub.replyTo('s', null, 'reply'), /no chat to send to/);
+  assert.throws(() => s.hub.replyTo('s', { kind: 'panel', chatId: '42' }, 'reply'), /no chat to send to/);
+  assert.throws(() => s.hub.replyTo('s', { kind: 'telegram', chatId: '42', key: 'missing/app' }, '   '), /text must not be empty/);
+  s.hub.noteInput('send-session', { threadKey: key });
+  s.hub.replyTo('send-session', posted, 'duplicate');
+  assert.equal(s.hub.noteReply('send-session', 'duplicate').threadKey, posted.threadKey);
+  assert.equal(s.hub.noteReply('send-session', null), null);
+  s.hub.noteInput('panel-topic', { threadKey: 'panel:panel-topic:topic' });
+  assert.equal(s.hub.noteReply('panel-topic', 'stay in panel').kind, 'panel');
+  assert.equal(s.hub.noteUserMessage('', null, 'user', 'ignored'), null);
+  s.hub.noteUserMessage('explicit-topic', s.roster[0], 'user', 'panel message', { threadKey: 'panel:explicit-topic:custom' });
+  assert.equal(s.hub.current('explicit-topic')[0].threadKey, 'panel:explicit-topic:custom');
+  await s.hub.stopAll();
+});
+
+test('the default channel dependencies expire an idle conversation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bots-channel-defaults-'));
+  let now = 10_000;
+  const hub = createChannels({ file: join(dir, 'channels.json'), bots: () => [], entries: () => [], deliver: async () => null, now: () => now });
+  hub.noteInput('session', { threadKey: 'panel:session' });
+  now += 30 * 60_000;
+  assert.equal(hub.replyPlan('session').mode, 'panel');
+  assert.equal(hub.noteUserMessage('', null, 'user', 'ignored'), null);
+  hub.noteTurnEnd('never-started');
+  hub.sync();
+  const homeHub = createChannels({ file: join(dir, 'home-channels.json'), bots: () => [], entries: () => [], deliver: async () => null, homeKey: () => 'panel:home-session:topic' });
+  homeHub.noteInput('home-session', {});
+  assert.equal(homeHub.current('home-session')[0].threadKey, 'panel:home-session:topic');
+  return Promise.all([hub.stopAll(), homeHub.stopAll()]);
+});
+
+test('channel discovery skips incomplete apps, handles absent rosters, and uses entry defaults', async () => {
+  const s = setup();
+  const telegram = catalog().find((entry) => entry.id === 'telegram');
+  const entries = [{ ...telegram, channel: undefined, fields: [...telegram.fields, { key: 'workspace', kind: 'text', required: true, label: { en: 'Workspace' } }] }];
+  s.roster[0].apps = [
+    { id: 'ready', template: 'telegram', enabled: true, values: { token: TOKEN, workspace: 'team' } },
+    { id: 'incomplete', template: 'telegram', enabled: true, values: { token: 'another-token' } },
+  ];
+  s.roster.push({ id: 'empty-roster', apps: null });
+  const hub = createChannels({
+    ...s.deps,
+    entries: () => entries,
+    loadConnector: async () => ({
+      createConnector: (opts) => ({ start: async () => { opts.onStatus({ detail: 'status without state' }); return null; }, stop: async () => {}, send: async () => {}, typing: async () => {} }),
+    }),
+  });
+  hub.sync();
+  await flush();
+  const view = hub.view(s.roster[0]);
+  assert.equal(view.ready.kind, 'telegram', 'the catalog id supplies the channel kind when channel is absent');
+  assert.equal(view.incomplete.state, 'missing');
+  assert.deepEqual(hub.view(s.roster[1]), {});
+  assert.equal(hub._live.get('atlas/ready').account.id, '');
+  await hub.stopAll();
+});
+
+test('connector loading races and arbitrary connector failures leave stable statuses', async () => {
+  const s = setup();
+  let rejectLoad;
+  const staleLoad = createChannels({ ...s.deps, loadConnector: () => new Promise((_resolve, reject) => { rejectLoad = reject; }) });
+  staleLoad.sync();
+  await flush();
+  await staleLoad.stopAll();
+  rejectLoad(null);
+  await flush();
+
+  let resolveLoad;
+  const staleResolvedLoad = createChannels({ ...s.deps, loadConnector: () => new Promise((resolve) => { resolveLoad = resolve; }) });
+  staleResolvedLoad.sync();
+  await flush();
+  await staleResolvedLoad.stopAll();
+  resolveLoad({ createConnector() { throw new Error('should not construct'); } });
+  await flush();
+
+  const badConstructor = createChannels({ ...s.deps, loadConnector: async () => ({ createConnector() { throw null; } }) });
+  badConstructor.sync();
+  await flush();
+  assert.match(badConstructor.view(s.roster[0]).tg.detail, /null/);
+  await badConstructor.stopAll();
+
+  const staleStart = createChannels({ ...s.deps, loadConnector: async () => ({ createConnector: () => ({ start: () => new Promise((_resolve, reject) => { rejectLoad = reject; }), stop: async () => {} }) }) });
+  staleStart.sync();
+  await flush();
+  await staleStart.stopAll();
+  rejectLoad(null);
+  await flush();
+
+  const connectorStatus = createChannels({
+    ...s.deps,
+    retryMs: 300_000,
+    loadConnector: async () => ({ createConnector: (opts) => ({ start: async () => { opts.onStatus({ state: 'error', detail: 'connector detail', hint: 'token' }); throw new Error('generic start failure'); }, stop: async () => {} }) }),
+  });
+  connectorStatus.sync();
+  await flush();
+  assert.deepEqual([connectorStatus.view(s.roster[0]).tg.detail, connectorStatus.view(s.roster[0]).tg.hint], ['connector detail', 'token']);
+  await connectorStatus.stopAll();
 });
 
 test('a message handed out again (restart, new connector, resumed session) is not run twice', async () => {
@@ -908,4 +1299,433 @@ test('a chat hears a tool waiting for approval in the bot\'s language, and that 
   // Without text by language, the question's own; a question is unchanged.
   assert.match(askNoticeText({ name: 'Builder 开发', handle: 'builder' }, [{ id: 'c1', question: 'Run the tool "bash"' }], { approval: { tool: 'bash' } }), /等你批准：\n\nRun the tool "bash"\n/);
   assert.match(askNoticeText({ name: 'Forge', handle: 'forge' }, [{ id: 'db', question: 'Which database?' }]), /^Forge \(@forge\) is waiting for your answer/);
+});
+
+test('channel lifecycle reports null failures, stops a stale reply, and falls back for custom channel labels', async () => {
+  const custom = setup();
+  custom.roster[0].apps = [{ id: 'other', template: 'other', enabled: true, values: { token: 'custom-token' } }];
+  const entries = [{ id: 'other', kind: 'channel', channel: 'custom-chat', name: { en: 'Custom' }, fields: [{ key: 'token', kind: 'secret', required: true, label: { en: 'Token' } }] }];
+  const badLoad = createChannels({ ...custom.deps, entries: () => entries, loadConnector: async () => { throw null; } });
+  badLoad.sync();
+  await flush();
+  assert.match(badLoad.view(custom.roster[0]).other.detail, /custom-chat support could not load: null/);
+  await badLoad.stopAll();
+
+  const badStart = setup();
+  const startHub = createChannels({ ...badStart.deps, loadConnector: async () => ({ createConnector: () => ({ start: async () => { throw null; }, stop: async () => {} }) }) });
+  startHub.sync();
+  await flush();
+  assert.match(startHub.view(badStart.roster[0]).tg.detail, /null/);
+  await startHub.stopAll();
+
+  const stop = setup();
+  stop.hub.sync();
+  await flush();
+  stop.fakes.made[0].stop = async () => { throw null; };
+  await stop.hub.stopAll();
+  assert.ok(stop.logs.some((line) => line.includes('stopping telegram:')));
+
+  const persisted = await paired();
+  await persisted.hub.stopAll();
+  let onMessage;
+  const unavailable = createChannels({
+    ...persisted.deps,
+    loadConnector: async () => ({ createConnector: (opts) => {
+      onMessage = opts.onMessage;
+      return { start: async () => { throw new Error('offline'); }, stop: async () => {} };
+    } }),
+  });
+  unavailable.sync();
+  await flush();
+  onMessage(dm('/start', { chatId: '42', userId: '42' }));
+  await flush();
+  assert.equal(persisted.delivered.length, 0, 'a reply with no live connector does not hand work to a bot');
+  await unavailable.stopAll();
+});
+
+test('pairing renewals clear a user\'s failed tries and the code expires at the global failure limit', async () => {
+  const renewed = setup();
+  renewed.hub.sync();
+  await flush();
+  const c = renewed.fakes.made[0];
+  const code = renewed.hub.view(renewed.roster[0]).tg.code.code;
+  const wrong = code === 'AAAAAA' ? 'BBBBBB' : 'AAAAAA';
+  c.emit(dm(wrong, { userId: 'guesser', chatId: 'guesser' }));
+  await flush();
+  const fresh = renewed.hub.newCode('atlas', 'tg');
+  c.emit(dm(wrong, { userId: 'guesser', chatId: 'guesser' }));
+  await flush();
+  assert.equal(renewed.hub.view(renewed.roster[0]).tg.code.code, fresh.code, 'the renewed code remains available after a fresh wrong guess');
+  await renewed.hub.stopAll();
+
+  const global = setup();
+  global.hub.sync();
+  await flush();
+  const gc = global.fakes.made[0];
+  const current = global.hub.view(global.roster[0]).tg.code.code;
+  const invalid = current === 'AAAAAA' ? 'BBBBBB' : 'AAAAAA';
+  for (let person = 0; person < 4; person += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const id = `person-${person}`;
+      gc.emit(dm(invalid, { userId: id, chatId: id, userName: '' }));
+    }
+  }
+  await flush(12);
+  assert.equal(global.hub.view(global.roster[0]).tg.code, null, 'twenty wrong tries across people remove the shared code');
+  assert.equal(global.hub.view(global.roster[0]).tg.ignored.lastName, 'person-3', 'an empty name falls back to the user id');
+  await global.hub.stopAll();
+
+  const unnamed = setup();
+  unnamed.hub.sync();
+  await flush();
+  const uc = unnamed.fakes.made[0];
+  const actual = unnamed.hub.view(unnamed.roster[0]).tg.code.code;
+  uc.emit(dm(actual, { userId: 'anonymous', chatId: 'anonymous', userName: '' }));
+  await flush();
+  assert.equal(unnamed.hub.view(unnamed.roster[0]).tg.paired[0].name, 'anonymous');
+  await unnamed.hub.stopAll();
+});
+
+test('inbound null failures preserve routing and image fallback behavior', async () => {
+  const s = await paired();
+  const origins = [];
+  s.deps.deliver = async (_bot, _message, meta) => {
+    origins.push(meta.origin);
+    return null;
+  };
+  s.c.emit(dm('who wrote this?', { userName: '' }));
+  await flush();
+  assert.equal(origins.at(-1).who, 'Kada', 'an empty current name keeps the saved pairing name');
+
+  s.deps.newTopic = async () => { throw null; };
+  s.c.emit(dm('/new'));
+  await flush();
+
+  s.deps.fileIssue = async () => { throw null; };
+  s.c.emit(dm('issue could not be filed', { issue: { number: 23, title: 'Missing title' } }));
+  await flush();
+  assert.ok(s.logs.some((line) => line.includes('issue 42#23 was not filed on the board: null')));
+
+  s.deps.cardRoute = () => ({ ticket: { id: 'ticket-2' } });
+  s.deps.toTickets = async () => { throw null; };
+  s.c.emit(dm('OPC-2 follow up'));
+  await flush();
+  assert.ok(s.logs.some((line) => line.includes('follow-up did not reach its task (null)')));
+
+  s.deps.cardRoute = undefined;
+  s.deps.toTickets = undefined;
+  let claimed;
+  s.deps.deliver = async (bot, message) => {
+    claimed = s.hub.noteUserMessage(bot.id, bot, 'user', `${message.header}\n${message.body}`);
+    throw null;
+  };
+  s.c.emit(dm('home handoff failed'));
+  await flush();
+  assert.ok(s.logs.some((line) => line.includes('could not hand a telegram message to @atlas: null')));
+  assert.equal(claimed.body, 'home handoff failed', 'the conversation may claim a message before a failed handoff returns');
+
+  const imageMessages = [];
+  s.deps.deliver = async (_bot, message) => {
+    imageMessages.push(message);
+    return null;
+  };
+  s.c.readImages = async () => ({ unexpected: true });
+  s.c.emit(dm('image result was not an array', { images: ['image-key'] }));
+  await flush();
+  assert.equal(imageMessages.at(-1).images, undefined);
+  s.c.readImages = async () => { throw null; };
+  s.c.emit(dm('image read rejected', { images: ['image-key'] }));
+  await flush();
+  assert.ok(s.logs.some((line) => line.includes('the images of a message were not read:')));
+  await s.hub.stopAll();
+});
+
+test('a message claimed before a failed delivery clears the pending queue', async () => {
+  const s = await paired();
+  let claimed;
+  s.deps.deliver = async (bot, message) => {
+    claimed = s.hub.noteUserMessage(bot.id, bot, 'user', `${message.header}\n${message.body}`);
+    throw null;
+  };
+  s.c.emit(dm('host claimed before delivery returned'));
+  await flush();
+  assert.equal(claimed.body, 'host claimed before delivery returned');
+  assert.ok(s.logs.some((line) => line.includes('could not hand a telegram message to @atlas: null')));
+  await s.hub.stopAll();
+});
+
+test('GitHub trusted and ignored users without display names use their ids', async () => {
+  const s = setup();
+  const owner = s.roster[0];
+  owner.apps = [{ id: 'gh', template: 'github-issues', enabled: true, values: { token: 'github-token-value', repos: 'naodeng/dsh-qa-team' } }];
+  let connector;
+  const origins = [];
+  s.deps.deliver = async (_bot, _message, meta) => { origins.push(meta.origin); return null; };
+  const hub = createChannels({
+    ...s.deps,
+    loadConnector: async () => ({ VOUCHED: true, createConnector: (opts) => (connector = { opts, start: async () => ({ id: 'gh' }), stop: async () => {}, send: async () => {}, typing: async () => {} }) }),
+  });
+  hub.sync();
+  await flush();
+  connector.opts.onMessage({ chatId: 'repo', userId: 'visitor', userName: '', text: 'ignored', isDirect: true, mentioned: true, messageId: '10' });
+  connector.opts.onMessage({ chatId: 'repo', userId: 'member', userName: '', text: 'please review', isDirect: true, mentioned: true, trusted: true, messageId: '11' });
+  await flush();
+  assert.equal(hub.view(owner).gh.ignored.lastName, 'visitor');
+  assert.ok(s.logs.some((line) => line.includes('ignored visitor in repo')));
+  assert.equal(origins.at(-1).who, 'member');
+  await hub.stopAll();
+});
+
+test('replay and thread history caps keep the newest conversations', async () => {
+  const s = await paired();
+  s.deps.deliver = async () => null;
+  for (let i = 0; i < 301; i += 1) {
+    s.c.emit(dm(`replay cap ${i}`, { chatId: `replay-${i}`, isDirect: false, mentioned: true, messageId: String(1000 + i) }));
+  }
+  await flush(16);
+  const seen = JSON.parse(readFileSync(s.deps.file, 'utf8')).channels['atlas/tg'].seen;
+  assert.equal(Object.keys(seen).length, 300);
+  assert.equal(seen['replay-0'], undefined);
+  assert.equal(seen['replay-300'], '1300');
+
+  for (let i = 0; i < 501; i += 1) {
+    s.c.emit(dm(`thread cap ${i}`, { chatId: `history-${i}`, isDirect: false, mentioned: true, messageId: `msg-${i}` }));
+  }
+  await flush(20);
+  assert.equal(s.hub.threadInfo('telegram:atlas/tg:history-0'), undefined);
+  assert.equal(s.hub.threadInfo('telegram:atlas/tg:history-500').who, 'Kada');
+  await s.hub.stopAll();
+});
+
+test('typing stops on channel removal, stale starts, turn end, and elapsed limits', async () => {
+  const removed = await paired();
+  removed.c.emit(dm('typing stops with its connector'));
+  await flush();
+  removed.roster[0].apps[0].enabled = false;
+  removed.hub.sync();
+  await flush();
+  await removed.hub.stopAll();
+
+  const race = await paired();
+  await race.hub.stopAll();
+  let releaseDelivery;
+  const handoff = new Promise((resolve) => { releaseDelivery = resolve; });
+  let delivered;
+  const stale = createChannels({
+    ...race.deps,
+    typingEveryMs: 2,
+    deliver: () => { delivered = true; return handoff; },
+    loadConnector: async () => ({ createConnector: (opts) => ({
+      start: async () => { opts.onMessage(dm('event arrived while starting')); throw new Error('start then failed'); },
+      stop: async () => {},
+      send: async () => {},
+      typing: async () => {},
+    }) }),
+  });
+  stale.sync();
+  await flush();
+  assert.equal(delivered, true);
+  releaseDelivery('session-atlas');
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 8));
+  await stale.stopAll();
+
+  const ticking = await paired();
+  await ticking.hub.stopAll();
+  let running = true;
+  const hub = createChannels({ ...ticking.deps, typingEveryMs: 2, running: () => running });
+  hub.sync();
+  await flush();
+  const c = ticking.fakes.live()[0];
+  c.emit(dm('keep showing typing'));
+  await flush();
+  const initial = c.typed.length;
+  ticking.clock.t += 5;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(c.typed.length > initial, 'a running conversation keeps its typing indicator');
+  running = false;
+  ticking.clock.t += 5;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const stoppedCount = c.typed.length;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(c.typed.length, stoppedCount, 'an idle conversation stops after the interval threshold');
+  await hub.stopAll();
+
+  const maxed = await paired();
+  await maxed.hub.stopAll();
+  const maxHub = createChannels({ ...maxed.deps, typingEveryMs: 2, running: () => true });
+  maxHub.sync();
+  await flush();
+  const maxConnector = maxed.fakes.live()[0];
+  maxConnector.emit(dm('typing has a hard lifetime'));
+  await flush();
+  maxed.clock.t += 10 * 60_000 + 1;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const maxCount = maxConnector.typed.length;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(maxConnector.typed.length, maxCount, 'the hard maximum stops typing even while the bot is running');
+  await maxHub.stopAll();
+
+  const targets = await paired();
+  targets.c.emit(dm('first thread', { chatId: 'first', isDirect: false, mentioned: true }));
+  targets.c.emit(dm('second thread', { chatId: 'second', isDirect: false, mentioned: true }));
+  await flush();
+  targets.hub.replyTo('session-atlas', { kind: 'telegram', key: 'atlas/tg', chatId: 'first', threadKey: 'telegram:atlas/tg:first' }, 'one thread reply');
+  targets.hub.noteTurnEnd('session-atlas');
+  await flush();
+  await targets.hub.stopAll();
+
+  const claimed = await paired();
+  claimed.c.emit(dm('claimed typing loop'));
+  await flush();
+  claimed.hub.noteUserMessage('session-atlas', claimed.roster[0], 'user', '[Telegram · Kada]\nclaimed typing loop');
+  claimed.hub.noteTurnEnd('session-atlas');
+  await claimed.hub.stopAll();
+});
+
+test('custom channel metadata keeps routing safe when it cannot form a thread key', async () => {
+  const s = setup();
+  const owner = s.roster[0];
+  owner.apps = [{ id: 'odd', template: 'odd', enabled: true, values: { token: 'odd-token' } }];
+  const entries = [{ id: 'odd', kind: 'channel', channel: 'odd channel', name: { en: 'Odd' }, fields: [{ key: 'token', kind: 'secret', required: true, label: { en: 'Token' } }] }];
+  const routed = [];
+  s.deps.deliver = async (_bot, _message, meta) => { routed.push(meta); return 'session-atlas'; };
+  let connector;
+  const hub = createChannels({
+    ...s.deps,
+    entries: () => entries,
+    loadConnector: async () => ({ createConnector: (opts) => (connector = {
+      opts,
+      start: async () => ({ id: 'odd', username: 'odd_bot' }),
+      stop: async () => {},
+      send: async () => {},
+      typing: async () => {},
+    }) }),
+  });
+  hub.sync();
+  await flush();
+  const code = hub.view(owner).odd.code.code;
+  connector.opts.onMessage(dm(code));
+  await flush();
+  connector.opts.onMessage(dm('work without a valid thread kind'));
+  await flush();
+  assert.equal(routed.length, 1);
+  assert.equal(routed[0].threadKey, null);
+  assert.equal(hub.threadInfo(''), undefined);
+  await hub.stopAll();
+});
+
+test('channel schedules, views, and link metadata tolerate absent optional fields', async () => {
+  const s = setup();
+  await s.hub.stopAll();
+  const telegram = catalog().find((entry) => entry.id === 'telegram');
+  const entries = [
+    { ...telegram, channel: undefined },
+    { id: 'custom', kind: 'channel', name: { en: 'Custom' }, fields: [{ key: 'token', kind: 'secret', required: true, label: { en: 'Token' } }] },
+  ];
+  s.roster[0].apps = [
+    { id: 'not-a-channel', template: 'not-a-channel', enabled: true, values: {} },
+    { id: 'tg', template: 'telegram', enabled: true, values: { token: TOKEN } },
+    { id: 'missing', template: 'telegram', enabled: true, values: {} },
+    { id: 'disabled-custom', template: 'custom', enabled: false, values: { token: 'disabled-token' } },
+    { id: 'custom', template: 'custom', enabled: true, values: { token: 'custom-token' } },
+  ];
+  writeFileSync(s.deps.file, JSON.stringify({ channels: {
+    'atlas/tg': { scheduleReplies: true, account: { id: 'saved', username: 'saved_bot' } },
+    'atlas/disabled-custom': { scheduleReplies: true, paired: [{ id: 'off', name: 'Disabled', chatId: 'disabled-chat' }] },
+    'atlas/custom': { scheduleReplies: true, paired: [{ id: 'person', name: 'Custom User', chatId: 'custom-chat' }] },
+  } }));
+  const hub = createChannels({
+    ...s.deps,
+    entries: () => entries,
+    loadConnector: async () => ({
+      links: () => null,
+      createConnector: () => ({ start: async () => ({ id: 'app', username: 'connected_bot', name: 'Connected' }), stop: async () => {}, send: async () => {}, typing: async () => {} }),
+    }),
+  });
+  hub.sync();
+  await flush();
+  assert.deepEqual(hub.view(null), {});
+  const view = hub.view(s.roster[0]);
+  assert.deepEqual(view.tg.paired, [], 'a saved channel record may predate its paired list');
+  assert.equal(view.missing.account, null);
+  assert.equal(view.custom.link, null);
+  assert.equal(view.custom.invite, null);
+  hub.noteUserMessage('custom-schedule', s.roster[0], 'schedule', 'scheduled result');
+  assert.deepEqual([hub.targetOf('custom-schedule').kind, hub.targetOf('custom-schedule').chatId], ['custom', 'custom-chat']);
+  hub.noteUserMessage('empty-apps-schedule', { id: 'empty-apps', apps: null }, 'schedule', 'no target');
+  assert.equal(hub.targetOf('empty-apps-schedule'), null);
+
+  assert.deepEqual(hub.setOptions('atlas', 'tg', { scheduleReplies: 'yes' }), { scheduleReplies: true });
+  assert.deepEqual(hub.setOptions('atlas', 'tg', { scheduleReplies: false }), { scheduleReplies: false });
+  assert.throws(() => hub.newCode('atlas', 'not-an-app'), /no such chat channel/);
+  s.roster.push({ id: 'empty-apps', apps: null });
+  assert.throws(() => hub.newCode('empty-apps', 'tg'), /no such chat channel/);
+  assert.throws(() => hub.setOptions('atlas', 'not-an-app', {}), /no such chat channel/);
+  assert.equal(hub.unpair('atlas', 'not-in-data', 'user'), false);
+  assert.throws(() => hub.setOptions('empty-apps', 'tg', {}), /no such chat channel/);
+  await hub.stopAll();
+
+  const noSync = setup();
+  await noSync.hub.stopAll();
+  noSync.roster[0].apps = [{ id: 'tg', template: 'telegram', enabled: true, values: { token: TOKEN } }];
+  writeFileSync(noSync.deps.file, JSON.stringify({ channels: { 'atlas/tg': { scheduleReplies: true } } }));
+  const noSyncHub = createChannels({ ...noSync.deps });
+  noSyncHub.noteUserMessage('no-paired-list', noSync.roster[0], 'schedule', 'nothing to send');
+  assert.equal(noSyncHub.targetOf('no-paired-list'), null);
+  assert.deepEqual(noSyncHub.view(noSync.roster[0]).tg.paired, []);
+  await noSyncHub.stopAll();
+});
+
+test('reply targets resolve app-key fallbacks, missing connections, and prior-turn defaults', async () => {
+  const offline = setup();
+  offline.deps.knownThread = () => ({});
+  const offlineHub = createChannels({ ...offline.deps });
+  assert.equal(offlineHub.post({ thread: 'telegram:atlas/tg:42' }, 'offline'), null);
+  await offlineHub.stopAll();
+
+  const unpaired = setup();
+  unpaired.deps.knownThread = () => ({});
+  const unpairedHub = createChannels({ ...unpaired.deps });
+  unpairedHub.sync();
+  await flush();
+  assert.equal(unpairedHub.post({ thread: 'telegram:atlas/tg:42' }, 'not paired'), null);
+  await unpairedHub.stopAll();
+
+  const s = await paired();
+  const key = 'telegram:atlas/tg:42';
+  s.deps.knownThread = () => ({});
+  assert.equal(s.hub.post({ thread: key }, null), null);
+  assert.equal(s.hub.post({ thread: key }, 'external lookup').chatId, '42');
+  s.hub.replyTo('app-key-only', { kind: 'telegram', appKey: 'atlas/tg', chatId: '42', threadKey: key }, 'app-key fallback');
+  await flush();
+  assert.equal(s.c.sent.at(-1).text, 'app-key fallback');
+  assert.equal(s.hub.noteUserMessage('no-prior-thread', s.roster[0], 'agent-message', 'hello'), null);
+  assert.throws(() => s.hub.replyTo('bad-kind', { kind: 'custom-chat', key: 'missing/app', chatId: '42' }, 'reply'), /custom-chat is not connected/);
+  assert.throws(() => s.hub.replyTo('empty', { kind: 'telegram', key: 'atlas/tg', chatId: '42' }, null), /text must not be empty/);
+
+  s.c.emit(dm('offline note reply'));
+  await flush();
+  s.hub.noteUserMessage('session-atlas', s.roster[0], 'user', '[Telegram · Kada]\noffline note reply');
+  s.roster[0].apps[0].enabled = false;
+  s.hub.sync();
+  await flush();
+  assert.equal(s.hub.noteReply('session-atlas', 'cannot send while stopped'), null);
+  await s.hub.stopAll();
+});
+
+test('unpair removes ended chat targets and leaves panel history intact', async () => {
+  const s = await paired();
+  const bot = s.roster[0];
+  s.hub.noteUserMessage('panel-history', bot, 'user', 'panel only');
+  s.hub.noteTurnEnd('panel-history');
+  s.hub.noteUserMessage('chat-history', bot, 'user', 'chat only', { threadKey: 'telegram:atlas/tg:42' });
+  s.hub.noteTurnEnd('chat-history');
+  assert.equal(s.hub.unpair('atlas', 'tg', '42'), true);
+  assert.equal(s.hub.noteUserMessage('panel-history', bot, 'agent-message', 'follow up'), null);
+  assert.equal(s.hub.current('panel-history')[0].kind, 'panel');
+  assert.equal(s.hub.noteUserMessage('chat-history', bot, 'agent-message', 'follow up'), null);
+  assert.equal(s.hub.targetOf('chat-history'), null);
+  assert.equal(s.hub.unpair('atlas', 'tg', '42'), false);
+  await s.hub.stopAll();
 });

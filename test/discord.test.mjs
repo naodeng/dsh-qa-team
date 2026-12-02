@@ -22,13 +22,23 @@ function fakeClock() {
   let now = 0;
   let nextId = 1;
   const timers = new Map();
+  const history = new Map();
   return {
     setTimeout(fn, ms = 0) {
       const id = nextId++;
-      timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn });
+      const entry = { at: now + Math.max(0, Number(ms) || 0), fn };
+      timers.set(id, entry);
+      history.set(id, entry);
       return id;
     },
     clearTimeout(id) { timers.delete(id); },
+    async invokeEvenIfCleared(id) {
+      const entry = history.get(id);
+      timers.delete(id);
+      entry?.fn();
+      await flush();
+    },
+    lastId() { return nextId - 1; },
     async tick(ms = 0) {
       const end = now + ms;
       for (;;) {
@@ -669,4 +679,275 @@ test('a missing token fails fast without touching the network', async () => {
   await assert.rejects(h.c.start(), /No Discord bot token/);
   assert.equal(h.calls.length, 0);
   assert.equal(h.statuses.at(-1).fatal, true);
+});
+
+test('normalizers cover sparse authors, invalid content, roles and the remaining split points', () => {
+  const base = { id: 'm', channel_id: 'c', guild_id: 'g', author: { id: 'u' }, content: '<@!1098765432109876543> hello' };
+  assert.equal(normalizeMessage({ ...base, content: 42 }, BOT), null);
+  assert.deepEqual(normalizeMessage(base, BOT, null), {
+    chatId: 'c', messageId: 'm', userId: 'u', userName: 'u', text: 'hello', isDirect: false, mentioned: true,
+  });
+  assert.equal(normalizeMessage({ ...base, content: '<@&role> role ping', mention_roles: ['role'] }, BOT, null).mentioned, false);
+  assert.equal(splitMessage(null).length, 0);
+  assert.equal(splitMessage('\n\n').length, 0);
+  assert.deepEqual(splitMessage('aa\nbbbbbbbbb', 9), ['aa', 'bbbbbbbbb']);
+  assert.deepEqual(splitMessage('aa bbbbbbbbb', 9), ['aa', 'bbbbbbbbb']);
+  assert.deepEqual(splitMessage('x😀abcdef', 6), ['x', '😀', 'abcdef']);
+  assert.ok(splitMessage('```\nabcdefghi', 9).every((part) => part.length <= 9));
+});
+
+test('gateway failures, malformed frames, and guild cache changes stay contained', async () => {
+  const logs = [];
+  const statuses = [];
+  const messages = [];
+  const h = harness({
+    fetch: async (url) => url.endsWith('/gateway/bot')
+      ? reply(200, { url: 'wss://gateway.test', session_start_limit: { remaining: 0 } })
+      : reply(200, { id: 'sent' }),
+    onStatus: (status) => { statuses.push(status); throw new Error('status listener failed'); },
+    log: (line) => { logs.push(line); if (line.includes('status listener')) throw new Error('logger also failed'); },
+    onMessage: (message) => {
+      messages.push(message);
+      return message.messageId === 'after-delete' ? Promise.reject('async handler failed') : undefined;
+    },
+  });
+  const started = h.c.start();
+  await flush();
+  const ws = h.last();
+  ws.push(HELLO);
+  ws.push({ ...READY, d: { user: { id: BOT } } });
+  await started;
+  ws.emit('message', { data: '{' });
+  ws.push({ op: 1 });
+  ws.push({ op: 0, t: 'GUILD_CREATE', d: { id: 'g', name: 'Guild', channels: [{ id: 'c', name: 'general', type: 0 }] } });
+  const message = (id) => ({ op: 0, t: 'MESSAGE_CREATE', d: { id, channel_id: 'c', guild_id: 'g', author: { id: 'u' }, content: 'hello' } });
+  ws.push(message('before-delete'));
+  assert.equal(messages.at(-1).chatTitle, 'Guild #general');
+  ws.push({ op: 0, t: 'GUILD_DELETE', d: { id: 'g', unavailable: true } });
+  ws.push(message('still-cached'));
+  assert.equal(messages.at(-1).chatTitle, 'Guild #general');
+  ws.push({ op: 0, t: 'GUILD_DELETE', d: { id: 'g' } });
+  ws.push(message('after-delete'));
+  await flush();
+  assert.equal(messages.at(-1).chatTitle, undefined);
+  ws.send = () => { throw new Error('socket is closed'); };
+  ws.push({ op: 1 });
+  assert.ok(logs.some((line) => /unreadable gateway frame/.test(line)));
+  assert.ok(logs.some((line) => /session start limit reached/.test(line)));
+  assert.ok(logs.some((line) => /async handler failed/.test(line)));
+  assert.ok(logs.some((line) => /could not send op 1/.test(line)));
+  assert.ok(logs.some((line) => /status listener failed/.test(line)));
+  await h.c.stop();
+});
+
+test('gateway constructor and invalid URL failures retry without leaving start pending', async () => {
+  const badSocket = harness({ WebSocketImpl: function BrokenSocket() { throw 'constructor failed'; } });
+  const pending = badSocket.c.start();
+  pending.catch(() => {});
+  await flush();
+  assert.ok(badSocket.logs.some((line) => /Could not open the Discord gateway: constructor failed/.test(line)));
+  await badSocket.c.stop();
+  await assert.rejects(pending, /stopped/);
+
+  const invalid = harness({ fetch: async () => reply(200, { url: 'ftp://invalid' }) });
+  const starting = invalid.c.start();
+  starting.catch(() => {});
+  await flush();
+  assert.ok(invalid.logs.some((line) => /no gateway URL/.test(line)));
+  await invalid.c.stop();
+  await assert.rejects(starting, /stopped/);
+});
+
+test('malformed REST bodies, invalid rate limits, primitive fetch errors, and default listeners are safe', async () => {
+  const badJson = harness({ fetch: async () => ({ ok: false, status: 500, headers: new Headers(), text: async () => { throw new Error('broken response body'); } }) });
+  await assert.rejects(badJson.c.send('c', 'x'), /HTTP 500/);
+
+  let sends = 0;
+  const limited = harness({ fetch: async () => (++sends <= 3 ? reply(429, { retry_after: 'invalid' }) : reply(200, { id: 'ok' })) });
+  const sending = limited.c.send('c', 'x');
+  await flush();
+  assert.deepEqual(limited.clock.delays(), [1000]);
+  for (let i = 0; i < 3; i += 1) await limited.clock.tick(1000);
+  await sending;
+  assert.equal(sends, 4);
+
+  let cappedSends = 0;
+  const capped = harness({ fetch: async () => {
+    cappedSends += 1;
+    return reply(429, cappedSends === 4 ? { message: 'rate limited', code: 1008 } : { retry_after: 0.1 });
+  } });
+  const cappedSend = capped.c.send('c', 'x');
+  cappedSend.catch(() => {});
+  await flush();
+  for (let i = 0; i < 3; i += 1) await capped.clock.tick(100);
+  await assert.rejects(cappedSend, (error) => error.status === 429 && error.code === 1008 && /rate limited/.test(error.message));
+
+  const offline = harness({ fetch: async () => { throw 'primitive network error'; } });
+  await assert.rejects(offline.c.send('c', 'x'), /primitive network error/);
+
+  const noHandler = harness({ onMessage: undefined });
+  const { ws } = await online(noHandler);
+  ws.push({ op: 0, t: 'MESSAGE_CREATE', d: { id: 'default-handler', channel_id: 'dm', author: { id: 'human' }, content: 'ignored safely' } });
+  ws.emit('message', new Proxy({}, { get() { throw 'event getter failed'; } }));
+  ws.drop(undefined, '');
+  assert.ok(noHandler.logs.some((line) => /event getter failed/.test(line)));
+  assert.ok(noHandler.logs.some((line) => /no code/.test(line)));
+  await noHandler.c.stop();
+
+  await assert.rejects(createConnector().start(), /No Discord bot token/);
+  await assert.rejects(harness({ WebSocketImpl: null }).c.start(), /no WebSocket/);
+  await assert.rejects(harness({ fetchImpl: null }).c.start(), /no fetch/);
+});
+
+test('Discord contains primitive listener failures and handles sparse gateway events', async () => {
+  const logs = [];
+  const messages = [];
+  const h = harness({
+    fetch: async (url) => url.endsWith('/gateway/bot')
+      ? reply(200, { url: 'wss://gateway.test', session_start_limit: { remaining: 999 } })
+      : (url.endsWith('/typing') ? reply(500, { message: 'typing denied' }) : reply(200, {})),
+    onStatus: () => { throw 'status listener failed'; },
+    log: (line) => { logs.push(line); throw 'logger failed'; },
+    onMessage: (message) => {
+      messages.push(message);
+      if (message.messageId === 'sync-error') throw 'sync callback failed';
+      if (message.messageId === 'async-error') return Promise.reject('async callback failed');
+    },
+  });
+  const starting = h.c.start();
+  await flush();
+  const ws = h.last();
+  ws.push({ op: 0, t: 'MESSAGE_CREATE', d: { id: 'before-ready', channel_id: 'c', author: { id: 'u' }, content: 'ignored' } });
+  ws.push({ op: 10, d: {} });
+  ws.emit('message', { data: Buffer.from(JSON.stringify({ op: 11 })) });
+  ws.push({ op: 0, t: 'RESUMED' });
+  ws.push({ ...READY, d: { user: { id: BOT, username: 'helper' } } });
+  await starting;
+  ws.push({ op: 0, t: 'GUILD_CREATE', d: { id: 'unavailable', unavailable: true } });
+  ws.push({ op: 0, t: 'GUILD_CREATE', d: { id: 'g', channels: [], threads: [], roles: [] } });
+  ws.push({ op: 0, t: 'GUILD_CREATE', d: { id: 'without-channels' } });
+  ws.push({ op: 0, t: 'CHANNEL_CREATE', d: { id: 'c', guild_id: 'g', name: 'general', type: 0 } });
+  ws.push({ op: 0, t: 'CHANNEL_UPDATE', d: { id: 'c', guild_id: 'g', name: 'chat', type: 0 } });
+  ws.push({ op: 0, t: 'THREAD_LIST_SYNC', d: { guild_id: 'g', threads: [{ id: 't', name: 'topic', type: 11 }] } });
+  const sendMessage = (id) => ws.push({ op: 0, t: 'MESSAGE_CREATE', d: { id, channel_id: 'c', guild_id: 'g', author: { id: 'u' }, content: 'hello' } });
+  sendMessage('sync-error');
+  sendMessage('async-error');
+  ws.push({ op: 0, t: 'MESSAGE_CREATE', d: { id: 'no-author', channel_id: 'c', guild_id: 'g', content: 'missing author' } });
+  ws.push({ op: 0, t: 'GUILD_DELETE', d: { id: 'g', unavailable: true } });
+  sendMessage('cached');
+  assert.equal(messages.at(-1).chatTitle, '#chat');
+  ws.push({ op: 0, t: 'GUILD_DELETE', d: { id: 'g' } });
+  sendMessage('cleared');
+  assert.equal(messages.at(-1).chatTitle, undefined);
+  ws.push({ op: 0, t: 'CHANNEL_DELETE', d: { id: 'c' } });
+  ws.push({ op: 0, t: 'THREAD_LIST_SYNC', d: { guild_id: 'g' } });
+  ws.push({ op: 0, t: 'THREAD_DELETE', d: { id: 't' } });
+  ws.push({ op: 0, t: 'UNKNOWN_EVENT', d: {} });
+  ws.push({ op: 99 });
+  ws.send = () => { throw 'send frame failed'; };
+  ws.push({ op: 1 });
+  await flush();
+  assert.deepEqual(await h.c.send('c', 'no id'), { ids: [] });
+  await h.c.send('', 'empty channel id');
+  await h.c.typing('c');
+  ws.close = () => { throw 'close failed'; };
+  await h.c.stop();
+  assert.ok(logs.some((line) => /sync callback failed/.test(line)));
+  assert.ok(logs.some((line) => /async callback failed/.test(line)));
+  assert.ok(logs.some((line) => /send frame failed/.test(line)));
+  assert.ok(logs.some((line) => /typing indicator failed/.test(line)));
+  assert.ok(logs.some((line) => /status listener failed/.test(line)));
+
+  const emptyChannel = harness({ fetch: async () => reply(200, { id: 'sent' }) });
+  assert.deepEqual(await emptyChannel.c.send('', 'empty channel'), { ids: ['sent'] });
+});
+
+test('a reconnect requested before READY identifies again and ignores stale gateway frames', async () => {
+  const h = harness();
+  const starting = h.c.start();
+  await flush();
+  const previous = h.last();
+  previous.push(HELLO);
+  previous.push({ op: 7 });
+  await h.clock.tick(0);
+  const current = h.last();
+  assert.notEqual(current, previous);
+  previous.push({ op: 11 });
+  current.push(HELLO);
+  current.push(READY);
+  assert.deepEqual(await starting, { id: BOT, username: 'helper', name: 'Helper Bot' });
+  await h.c.stop();
+});
+
+test('gateway requests that finish after stop neither retry nor open sockets', async () => {
+  let resolveGateway;
+  const successful = harness({ fetch: () => new Promise((resolve) => { resolveGateway = resolve; }) });
+  const successStart = successful.c.start();
+  successStart.catch(() => {});
+  await flush();
+  await successful.c.stop();
+  resolveGateway(reply(200, { url: 'wss://gateway.test' }));
+  await flush();
+  assert.equal(successful.sockets.length, 0);
+
+  let rejectGateway;
+  const failed = harness({ fetch: () => new Promise((_, reject) => { rejectGateway = reject; }) });
+  const failedStart = failed.c.start();
+  failedStart.catch(() => {});
+  await flush();
+  await failed.c.stop();
+  rejectGateway(new Error('gateway disconnected'));
+  await flush();
+  assert.equal(failed.sockets.length, 0);
+  assert.equal(failed.clock.size, 0);
+});
+
+test('READY and reconnect payloads may omit optional Discord fields', async () => {
+  const h = harness();
+  const starting = h.c.start();
+  await flush();
+  const ws = h.last();
+  ws.push(HELLO);
+  ws.push({ op: 0, t: 'READY', d: {} });
+  assert.deepEqual(await starting, { id: '', username: '', name: '' });
+  ws.drop(undefined, 'gateway closed');
+  assert.ok(h.statuses.some((status) => /no code: gateway closed/.test(status.detail ?? '')));
+  await h.c.stop();
+});
+
+test('bounded message caches evict the oldest channel state', async () => {
+  const h = harness();
+  const { ws } = await online(h);
+  for (let i = 0; i < 501; i += 1) {
+    ws.push({ op: 0, t: 'MESSAGE_CREATE', d: { id: `m${i}`, channel_id: `c${i}`, author: { id: 'u' }, content: 'message' } });
+  }
+  assert.equal(h.messages.length, 501);
+  await h.c.stop();
+});
+
+test('a retry status listener can stop before a reconnect timer is scheduled', async () => {
+  let h;
+  h = harness({
+    fetch: async () => reply(503, { message: 'temporarily unavailable' }),
+    onStatus: (status) => { if (status.state === 'error') void h.c.stop(); },
+  });
+  const starting = h.c.start();
+  await assert.rejects(starting, /stopped before it connected/);
+  await flush();
+  assert.equal(h.clock.size, 0);
+  assert.equal(h.sockets.length, 0);
+});
+
+test('stale heartbeat callbacks cannot clear the live connection timer', async () => {
+  const h = harness();
+  const { ws } = await online(h);
+  const staleHeartbeat = h.clock.lastId();
+  ws.push({ op: 7 });
+  await h.clock.tick(0);
+  const replacement = h.last();
+  replacement.push(HELLO);
+  assert.equal(h.clock.size, 1);
+  await h.clock.invokeEvenIfCleared(staleHeartbeat);
+  await h.c.stop();
+  assert.equal(h.clock.size, 0, 'stop still clears the replacement socket heartbeat');
 });
